@@ -105,6 +105,11 @@ cannot be retried, since earlier hooks may already have produced side effects.
 Post-simulation results should generally be stored as separate component
 attributes: changes to outputs in these hooks do not rewrite history or plots.
 
+Explicit simulation checkpoints are planned. The
+[time rewind contract](docs/time_rewind_contract.md) defines the proposed behavior,
+and the [implementation progress](docs/time_rewind_progress.md) tracks the work.
+The checkpoint APIs are not implemented yet.
+
 * `template_model.py` provides a template for building new system models
 * `template_component.py` provides a template for a component library
 * `sample_circuit_secsub.py` gives and example of a simple solve loop using successive substitution (no coupled equations)
