@@ -2,6 +2,10 @@
 
 Each array element is one realization: a sine source feeds an elementwise gain.
 Run this file to compare percentile bands, spaghetti, and selected-index plots.
+
+Run: python -X utf8 -m esclab.models.sample_array_io
+Configure realization_count, show_plots, and plot_realization in create_model()
+when calling it from another script, or edit the call in main().
 """
 import numpy as np
 from esclab.simulate import Component, Model

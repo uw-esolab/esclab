@@ -5,39 +5,9 @@ window before simulating the accepted conditions. `model.checkpoint()` captures
 the current boundary; `model.restore(saved)` restores it and removes the
 subsequent historian and plot records.
 
-## Run the example
-
-The [heating exercise](../src/esclab/models/sample_rewind.py) warms up to a known
-state at 60 seconds, saves it, and simulates a 4000 W heater through 180 seconds.
-It copies those results, rewinds, and repeats with a 1000 W heater. Only the
-accepted run remains in the historian and plots. Finalization runs after that
-accepted attempt.
-
-From an environment with ESCLab installed:
-
-```powershell
-python -X utf8 -m esclab.models.sample_rewind --no-plots
-python -X utf8 -m esclab.models.sample_rewind
-python -X utf8 -m esclab.models.sample_rewind --live
-```
-
-The first command needs no plot windows. The second displays the accepted run
-after both attempts finish; the third shows the attempts and rewind live.
-UTF-8 mode also supports the simulation's progress symbols when output is
-redirected on Windows. The printed final temperatures are 56.77 degC for the
-copied trial and 29.19 degC for the accepted retry.
-
-For use from another script:
-
-```python
-from esclab.models.sample_rewind import run_example
-
-model, trial = run_example(show_plots=False)
-accepted = model.historian
-```
-
-This helper returns a finalized model. Use its `create_model()` function and the
-sequence below when you want to control further attempts yourself.
+The [heating exercise](../src/esclab/models/sample_rewind.py) demonstrates
+retrying from a known state while preserving a copied trial history. Its header
+contains run instructions, display controls, and playback settings.
 
 ## Capture, try, restore
 

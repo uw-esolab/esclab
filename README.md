@@ -105,25 +105,31 @@ cannot be retried, since earlier hooks may already have produced side effects.
 Post-simulation results should generally be stored as separate component
 attributes: changes to outputs in these hooks do not rewrite history or plots.
 
-Explicit simulation checkpoints support `saved = model.checkpoint()` and
-`model.restore(saved)` before finalization. Set `auto_postsim_calcs=False` for
-rewindable runs. Restoration discards subsequent historian and plot records and
-immediately refreshes existing live or deferred plot widgets. Unbuilt deferred
-plots (`show_live=False`) remain deferred until displayed. The
-[rewind guide](docs/time_rewind.md) explains component migration and save-point
-use. The [heating exercise](src/esclab/models/sample_rewind.py) demonstrates
-retrying from a known state while copying the discarded trial's results:
+Save points support retrying a simulation window from a known state. The
+[rewind guide](docs/time_rewind.md) explains the API and component migration.
 
-```powershell
-python -X utf8 -m esclab.models.sample_rewind --no-plots
-```
+Use [template_model.py](src/esclab/models/template_model.py) to start a model or
+[template_component.py](src/esclab/components/template_component.py) to start a
+component library.
 
-Omit `--no-plots` to display the accepted run, or use `--live` to watch the rewind.
+### Samples
 
-* `template_model.py` provides a template for building new system models
-* `template_component.py` provides a template for a component library
-* `sample_circuit_secsub.py` gives and example of a simple solve loop using successive substitution (no coupled equations)
-* `sample_circuit.py` gives an equivalent example using the coupled equation approach. `sample_circuit_tee.py`, and `sample_circuit_hilopass.py` also give examples of solving coupled equations for increasingly complex topologies.
+Sample-specific instructions and settings belong in comments near the top of
+the sample files.
+
+| Sample | General purpose |
+| --- | --- |
+| [sample_lc.py](src/esclab/models/sample_lc.py) | Lumped thermal response to a periodic input |
+| [sample_array_io.py](src/esclab/models/sample_array_io.py) | Vector signals and ensemble plotting |
+| [sample_rewind.py](src/esclab/models/sample_rewind.py) | Retry a heating exercise from an explicit save point |
+| [sample_circuit_secsub.py](src/esclab/models/sample_circuit_secsub.py) | Series RLC circuit solved by successive substitution |
+| [sample_circuit.py](src/esclab/models/sample_circuit.py) | Series RLC circuit solved using coupled equations |
+| [sample_circuit_tee.py](src/esclab/models/sample_circuit_tee.py) | RLC network with a parallel resistor branch |
+| [sample_circuit_hilopass.py](src/esclab/models/sample_circuit_hilopass.py) | High- and low-pass RLC filters |
+| [sample_air-brayton.py](src/esclab/models/sample_air-brayton.py) | Air Brayton-cycle component network |
+| [sample_dispatch.py](src/esclab/models/sample_dispatch.py) | Energy generation, storage, and load dispatch using optimization |
+
+### Core modules
 
 The main calculation and plotting scripts are:
 
@@ -190,7 +196,7 @@ Array tooltips show the mean, the configured lower and upper percentiles, minimu
 and maximum across all members at the hovered timestep. Statistics are computed
 only when the tooltip moves to another timestep, using that step's values.
 Array histories retain every member, so memory use scales with steps times
-members. See `src/esclab/models/sample_array_io.py` for a simulation example.
+members.
 
 Click a legend label or its colored swatch to hide or restore that trace. Hidden
 labels are dimmed. Spaghetti plots have separate entries for the realization

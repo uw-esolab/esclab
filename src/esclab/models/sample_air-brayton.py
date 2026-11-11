@@ -1,3 +1,9 @@
+"""Air Brayton cycle connecting a compressor, combustor, turbine, and cooler.
+
+Run this file directly. Set cycle design inputs in DesignValues and adjust
+component parameters in the model setup below.
+"""
+
 from esclab.simulate import *
 from eeslib.functions import convert, converttemp
 from esclab.components.brayton_simple import *

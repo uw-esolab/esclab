@@ -1,3 +1,9 @@
+"""Lumped thermal response to a periodic on/off input.
+
+Run this file directly. Component defaults define the thermal response; model
+settings and connections are configured below the component classes.
+"""
+
 from esclab.simulate import *
 import numpy as np
 

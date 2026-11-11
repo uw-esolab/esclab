@@ -1,13 +1,37 @@
 """Retry a heating exercise from one explicit save point.
 
-Run with --no-plots for a terminal demonstration or --live to watch the rewind.
-The default displays only the accepted run after both attempts finish.
+Run from an environment with ESCLab installed:
+    python -X utf8 -m esclab.models.sample_rewind
+UTF-8 mode supports the simulation's progress symbols in redirected Windows output.
+
+Edit the flags below to choose the display:
+    SHOW_PLOTS=False runs without plot windows.
+    SHOW_PLOTS=True and SHOW_LIVE=False displays the accepted run afterward.
+    SHOW_PLOTS=True and SHOW_LIVE=True shows both attempts and the rewind live.
+    LIVE_STEP_DELAY is real seconds between steps during live playback.
+    REWIND_PAUSE is real seconds before and after restoration; zero skips it.
+
+Watch the high-power temperature curve rise, jump back to the saved flat
+history, and rise more slowly during the accepted retry. Both axes stay fixed
+for comparison, and plot controls remain responsive during pauses. Final
+temperatures are printed in the terminal.
+
+For programmatic use, run_example(show_plots=False) returns the finalized model
+and a copied trial history. These calls run without delays unless step_delay or
+rewind_pause is supplied explicitly. Use create_model() to control your own
+attempts and stepping loop.
 """
 
-import argparse
 import copy
+import time
 
+from esclab.plotting import OnlinePlotter
 from esclab.simulate import Component, Model
+
+SHOW_PLOTS = True  # False runs the example without plot windows.
+SHOW_LIVE = True  # True displays both attempts and the rewind as they happen.
+LIVE_STEP_DELAY = 0.025  # Real seconds between simulation steps in live mode.
+REWIND_PAUSE = 1.0  # Real seconds to pause before and after restoring the save point.
 
 
 class ThermalMass(Component):
@@ -35,45 +59,61 @@ class ThermalMass(Component):
 def create_model(show_plots=True, show_live=False):
     model = Model()
     model.body = ThermalMass()
-    model.settings.timestep = 10.0
+    model.settings.timestep = 1.0
     model.settings.stop_time = 180.0
     model.settings.auto_postsim_calcs = False
     model.initialize()
     if show_plots:
         model.add_plotter(model.body.result, model.body.heater, show_live=show_live,
                           time_units='min', tab_title='Heating exercise',
+                          y1lim=(18.0, 65.0), y2lim=(0.0, 4500.0),
                           y1label='Temperature (degC)', y2label='Heater power (W)')
     return model
 
 
-def run_example(show_plots=True, show_live=False):
+def _pause(seconds):
+    """Keep plot controls responsive while pacing the demonstration."""
+    deadline = time.perf_counter() + seconds
+    while True:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            return
+        OnlinePlotter.process_ui_events(force=True)
+        time.sleep(min(remaining, 0.02))
+
+
+def run_example(show_plots=True, show_live=False, step_delay=0.0, rewind_pause=0.0):
     model = create_model(show_plots, show_live)
     while model.time < 60.0:
         model.step()
+        _pause(step_delay)
     saved = model.checkpoint()
 
     model.body.heater = 4000.0
     while model.time < model.settings.stop_time:
         model.step()
+        _pause(step_delay)
     trial = copy.deepcopy(model.historian)  # Keep this branch before its lists are truncated.
 
+    _pause(rewind_pause)
     model.restore(saved)
+    _pause(rewind_pause)
     model.body.heater = 1000.0  # Apply the new conditions after restoring the baseline.
     while model.time < model.settings.stop_time:
         model.step()
+        _pause(step_delay)
     model.finalize()
     return model, trial
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--no-plots', action='store_true', help='Run without plot widgets.')
-    parser.add_argument('--live', action='store_true', help='Display both attempts and the rewind live.')
-    options = parser.parse_args()
-    model, trial = run_example(not options.no_plots, options.live)
+    live = SHOW_PLOTS and SHOW_LIVE
+    model, trial = run_example(show_plots=SHOW_PLOTS, show_live=live,
+                               step_delay=LIVE_STEP_DELAY if live else 0.0,
+                               rewind_pause=REWIND_PAUSE if live else 0.0)
     name = model.body.result.name
     print(f'\nHigh-power trial: {trial[name][-1]:.2f} degC; accepted retry: {model.body.result.v:.2f} degC')
-    if not options.no_plots:
+    if SHOW_PLOTS:
         model.wait_for_plots()
 
 

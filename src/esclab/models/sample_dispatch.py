@@ -1,3 +1,9 @@
+"""Energy generation, storage, and load dispatch with Gurobi scheduling.
+
+Run this file directly. Configure system sizing and planning horizons in Design;
+simulation timing and component parameters are set in the main block below.
+"""
+
 from esclab.simulate import *
 import numpy as np
 import gurobipy as gp 
