@@ -1,4 +1,4 @@
-"""Explicit save-point capture; restoration is a later implementation stage."""
+"""Explicit save-point capture, independent of restoration."""
 
 import gc
 import weakref
@@ -484,7 +484,7 @@ def test_capture_rejects_inconsistent_layout_or_record_counts(inconsistent):
         model.add_plotter(model.z_source.signal, show_live=False)
         model._plotters[0]._fill_idx = model._plotters[0]._capacity + 1
 
-    with pytest.raises(RuntimeError, match='Cannot checkpoint'):
+    with pytest.raises(RuntimeError, match='components|historian|plotter'):
         model.checkpoint()
     assert model._active_operation is None
     assert not model._checkpoints

@@ -1,7 +1,9 @@
 # Explicit simulation checkpoints
 
-Status: implementation contract. `Component.State`, `Component.get_states()`, and
-`Model.checkpoint()` are implemented; `Model.restore()` is still planned.
+Status: `Component.State`, `Component.get_states()`, `Model.checkpoint()`, and
+`Model.restore()` are implemented, including historian and deferred-buffer
+truncation. Restoration with built plot widgets remains unavailable until the
+plot redraw stage described below.
 See [implementation progress](time_rewind_progress.md) for remaining tasks and
 handoff notes.
 
@@ -24,7 +26,7 @@ checkpoint serialization are outside this version's scope.
 
 ## Public API and lifecycle
 
-The APIs are `saved = model.checkpoint()` and the planned `model.restore(saved)`.
+The APIs are `saved = model.checkpoint()` and `model.restore(saved)`.
 `checkpoint()` returns an opaque handle owned by that model. `restore()` returns
 `None`; it does not execute a timestep or call component calculation hooks.
 
@@ -51,7 +53,7 @@ The APIs are `saved = model.checkpoint()` and the planned `model.restore(saved)`
   not started. Restore removes any partially appended history and plot records.
   There is no automatic rollback or guarantee for untracked side effects.
 
-An illustrative future workflow, after the rest of the tasks are implemented:
+A workflow for models without built plot widgets:
 
 ```python
 model.settings.auto_postsim_calcs = False
@@ -143,7 +145,7 @@ Capture the following data, with independent copies of mutable values:
 | Connection runtime | `source_last_value`, current convergence/errors, `n_iter`, `iter_log`, and every `has_step_history` / `last_step_*` diagnostic field. Preserve the connection object and its source reference. |
 | Connection numerical settings | `tol_rel`, `tol_abs`, `learn_rate`, and `log_n_iter`, so trial tuning does not leak into the accepted run. `solve_group` belongs to fixed topology. |
 | Simulation bookkeeping | `time`, `_step_count`, `iteration`, `is_first_step`, `is_first_iteration`, and `is_converged`. |
-| Model settings | All effective public data settings, including class-default values, timestep, start/stop times, convergence settings, `auto_postsim_calcs`, and plotter defaults. Restore the existing settings object; remove trial-only instance settings. |
+| Model settings | All effective public data settings, including class-default values, timestep, start/stop times, convergence settings, `auto_postsim_calcs`, and plotter defaults. Restore the existing settings object; remove trial-only public data instance settings. |
 | Network diagnostics | `_network_solver_warned`, `_network_solver_reported_issues`, and `last_network_solver_diagnostics`, so abandoned results do not remain visible. |
 | History positions | Historian series identities and retained lengths; each plotter's retained record count and update counter. Historical values before those positions are not duplicated. |
 
@@ -151,6 +153,7 @@ Resolve effective settings on capture rather than copying only the settings
 instance's `__dict__`, because most built-in defaults are class attributes.
 Changes to Settings class definitions during a checkpoint session are
 unsupported. Applying a new scenario happens after restoring the baseline.
+Private and callable settings attributes are outside the captured public data.
 
 Use shared deep-copy semantics across the captured value payload so aliases
 within tracked data remain consistent. Copy again on every restore. Neither
@@ -204,6 +207,13 @@ validation/preparation failures, not a general transaction over arbitrary
 external effects or GUI rendering exceptions.
 
 ## Historian and plotting behavior
+
+Current implementation: restoration truncates deferred plot buffers but rejects
+plotters with built widgets, including live plots and deferred plots that have
+already been displayed. This rejection happens before copying or changing live
+values, history, or checkpoint validity. Configure plots with `show_live=False`
+and display them after the final accepted run. Immediate redraw and empty-plot
+clearing described below belong to the next implementation stage.
 
 Keep each historian list in place and delete its discarded tail. This preserves
 references held by simulation-statistics plotters and callers. The current

@@ -105,8 +105,11 @@ cannot be retried, since earlier hooks may already have produced side effects.
 Post-simulation results should generally be stored as separate component
 attributes: changes to outputs in these hooks do not rewrite history or plots.
 
-Explicit simulation checkpoints are in development. `model.checkpoint()` can
-capture a save point; restoration is not implemented yet. The
+Explicit simulation checkpoints support `saved = model.checkpoint()` and
+`model.restore(saved)` before finalization. Set `auto_postsim_calcs=False` for
+rewindable runs. Restoration currently supports models without plots and
+deferred plots (`show_live=False`) that have not been displayed. Built plot
+widgets are rejected until redraw support is available. The
 [time rewind contract](docs/time_rewind_contract.md) defines the behavior, and the
 [implementation progress](docs/time_rewind_progress.md) tracks the remaining work.
 

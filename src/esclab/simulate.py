@@ -39,8 +39,8 @@ def _track_model_operation(method):
     @wraps(method)
     def tracked(self, *args, **kwargs):
         previous = self._active_operation
-        if previous == 'checkpoint':
-            raise RuntimeError(f"Cannot {method.__name__} during checkpoint capture.")
+        if previous in ('checkpoint', 'restore'):
+            raise RuntimeError(f"Cannot {method.__name__} during {previous}.")
         tracks_boundary = method.__name__ == 'step' or (
             method.__name__ == 'initialize' and not self.is_initialized
         )
@@ -1559,7 +1559,7 @@ class Model:
             if isinstance(item, Component):
                 components.append((attribute, item))
         if sorted(id(item) for _, item in components) != sorted(map(id, self._components)):
-            raise RuntimeError("Cannot checkpoint: model components changed after initialization.")
+            raise RuntimeError("Invalid model layout: components changed after initialization.")
 
         items, item_signature = [], []
         connections, connection_signature = [], []
@@ -1583,17 +1583,17 @@ class Model:
         expected_series = {'time', 'timestep', 'iterations'}
         expected_series.update(item.name for item in items if isinstance(item, Component.Output))
         if set(self.historian) != expected_series:
-            raise RuntimeError("Cannot checkpoint: historian series do not match the model outputs.")
+            raise RuntimeError("Invalid model layout: historian series do not match the model outputs.")
         series = []
         for name, history in sorted(self.historian.items()):
             if not isinstance(history, list):
-                raise RuntimeError(f"Cannot checkpoint: inconsistent historian series {name!r}.")
+                raise RuntimeError(f"Invalid model layout: inconsistent historian series {name!r}.")
             series.append((name, history, len(history)))
 
         plotters, plotter_signature = [], []
         for plotter in self._plotters:
             if not 0 <= plotter._fill_idx <= plotter._capacity:
-                raise RuntimeError("Cannot checkpoint: inconsistent plotter position.")
+                raise RuntimeError("Invalid model layout: inconsistent plotter position.")
             plotters.append((plotter, plotter._fill_idx, plotter.current_step, plotter._timestep))
             sources = tuple(
                 tuple((id(item), id(getattr(item, '_series', None))) for item in axis)
@@ -1619,6 +1619,30 @@ class Model:
             'plotters': tuple(plotters),
         }
 
+    def _copy_checkpoint_values(self, layout, values, operation):
+        """Copy a payload with shared aliases and field-specific error context."""
+        memo = _CheckpointMemo((
+            self, layout['settings'], layout['historian'],
+            *layout['components'], *layout['items'], *layout['connections'],
+            *self._plotters, *self._network_views,
+        ))
+
+        def copied(value, label):
+            try:
+                return copy.deepcopy(value, memo)
+            except Exception as exc:
+                raise RuntimeError(f"Cannot {operation} {label}: value cannot be deep-copied.") from exc
+
+        return {
+            'items': tuple(copied(value, item.name) for item, value in zip(layout['items'], values['items'])),
+            'connections': tuple({
+                name: copied(value, f'connection from {connection.source.name}.{name}')
+                for name, value in fields.items()
+            } for connection, fields in zip(layout['connections'], values['connections'])),
+            'model': {name: copied(value, f'model.{name}') for name, value in values['model'].items()},
+            'settings': {name: copied(value, f'settings.{name}') for name, value in values['settings'].items()},
+        }
+
     def checkpoint(self):
         """Capture an explicit, reusable save point for this model.
 
@@ -1626,7 +1650,7 @@ class Model:
         including the initial boundary. Historical prefixes and GUI objects are
         retained by reference; mutable simulation values are copied together.
         Capture is forbidden during simulation calls and after finalization has
-        started. Model.restore() is a separate implementation stage.
+        started. Restore with model.restore(saved).
         """
         if self._active_operation is not None:
             raise RuntimeError(f"Cannot checkpoint during {self._active_operation}.")
@@ -1646,18 +1670,6 @@ class Model:
             for name, _, length in layout['series']:
                 if length != self._step_count:
                     raise RuntimeError(f"Cannot checkpoint: inconsistent historian series {name!r}.")
-            memo = _CheckpointMemo((
-                self, self.settings, self.historian,
-                *layout['components'], *layout['items'], *layout['connections'],
-                *self._plotters, *self._network_views,
-            ))
-
-            def capture(value, label):
-                try:
-                    return copy.deepcopy(value, memo)
-                except Exception as exc:
-                    raise RuntimeError(f"Cannot checkpoint {label}: value cannot be deep-copied.") from exc
-
             connection_fields = (
                 'source_last_value', 'is_converged', 'err_abs', 'err_rel',
                 'n_iter', 'iter_log', 'has_step_history', 'last_step_is_converged',
@@ -1670,12 +1682,12 @@ class Model:
                 '_network_solver_reported_issues', 'last_network_solver_diagnostics',
             )
             values = {
-                'items': tuple(capture(item.v, item.name) for item in layout['items']),
+                'items': tuple(item.v for item in layout['items']),
                 'connections': tuple({
-                    name: capture(getattr(connection, name), f'connection from {connection.source.name}.{name}')
+                    name: getattr(connection, name)
                     for name in connection_fields
                 } for connection in layout['connections']),
-                'model': {name: capture(getattr(self, name), f'model.{name}') for name in model_fields},
+                'model': {name: getattr(self, name) for name in model_fields},
                 'settings': {},
             }
             for name in dir(self.settings):
@@ -1683,11 +1695,76 @@ class Model:
                     continue
                 value = getattr(self.settings, name)
                 if not callable(value):
-                    values['settings'][name] = capture(value, f'settings.{name}')
+                    values['settings'][name] = value
 
-            saved = _Checkpoint(self, layout, values)
+            saved = _Checkpoint(self, layout, self._copy_checkpoint_values(layout, values, 'checkpoint'))
             self._checkpoints.add(saved)
             return saved
+        finally:
+            self._active_operation = None
+
+    def restore(self, saved):
+        """Restore this model's save point and discard the subsequent history.
+
+        Values are freshly copied on every restore. Framework identities and
+        prepared topology are preserved. A failed step may be restored while
+        finalization is pending. Built plot widgets are temporarily unsupported
+        until plotter redraw support is implemented; deferred buffers can rewind.
+        """
+        if self._active_operation is not None:
+            raise RuntimeError(f"Cannot restore during {self._active_operation}.")
+        if self._finalization_state != 'pending':
+            raise RuntimeError("Cannot restore after finalization has started.")
+        if not isinstance(saved, _Checkpoint):
+            raise TypeError("Expected a checkpoint handle.")
+        if saved._owner is not self or saved not in self._checkpoints:
+            raise ValueError("Checkpoint belongs to another model or has been invalidated.")
+        if not self.is_initialized:
+            raise RuntimeError("Cannot restore an uninitialized model.")
+
+        self._active_operation = 'restore'
+        try:
+            layout = self._checkpoint_layout()
+            if layout['signature'] != saved._layout['signature']:
+                raise RuntimeError("Cannot restore: model layout changed.")
+            for name, history, length in saved._layout['series']:
+                if len(history) < length:
+                    raise RuntimeError(f"Cannot restore: retained historian prefix {name!r} is missing.")
+            for plotter, length, _, _ in saved._layout['plotters']:
+                if plotter._fill_idx < length:
+                    raise RuntimeError("Cannot restore: retained plot prefix is missing.")
+                if hasattr(plotter, 'win'):
+                    raise RuntimeError("Cannot restore built plot widgets yet; use deferred plots before displaying them.")
+
+            values = self._copy_checkpoint_values(saved._layout, saved._values, 'restore')
+            later = [
+                handle for handle in self._checkpoints
+                if handle._values['model']['_step_count'] > values['model']['_step_count']
+            ]
+
+            for item, value in zip(saved._layout['items'], values['items']):
+                item.v = value
+            for connection, fields in zip(saved._layout['connections'], values['connections']):
+                for name, value in fields.items():
+                    setattr(connection, name, value)
+            for name in tuple(vars(self.settings)):
+                if not name.startswith('_') and name not in values['settings'] and not callable(getattr(self.settings, name)):
+                    delattr(self.settings, name)
+            for name, value in values['settings'].items():
+                setattr(self.settings, name, value)
+            for name, value in values['model'].items():
+                setattr(self, name, value)
+            for _, history, length in saved._layout['series']:
+                del history[length:]
+            for plotter, length, counter, timestep in saved._layout['plotters']:
+                plotter._fill_idx = length
+                plotter.current_step = counter
+                plotter._timestep = timestep
+
+            self._checkpoints.difference_update(later)
+            self._last_progress_step = -1
+            self._last_progress_wall_clock = 0.0
+            self._checkpoint_boundary = True
         finally:
             self._active_operation = None
 

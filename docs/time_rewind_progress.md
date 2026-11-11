@@ -9,7 +9,7 @@ task, run its relevant checks, and update this file before starting another.
 - [x] 1. Document the checkpoint contract.
 - [x] 2. Add `Component.State` and automatic discovery.
 - [x] 3. Implement checkpoint capture.
-- [ ] 4. Implement restoration and historian truncation.
+- [x] 4. Implement restoration and historian truncation.
 - [ ] 5. Add plotter rewind support.
 - [ ] 6. Integrate lifecycle safeguards.
 - [ ] 7. Add a representative example, documentation, and regression checks.
@@ -77,8 +77,9 @@ task, run its relevant checks, and update this file before starting another.
   variable-step boundaries, all value categories, settings inheritance, alias
   preservation, diagnostics, plot/history positions, model-owned RNG copying,
   handle lifetime, copy errors, callbacks, partial logging failures, and guards.
-- Updated README and contract implementation status. Restoration, truncation,
-  and plot rewind remain unimplemented; no existing models were migrated.
+- Updated README and contract implementation status. At this stage restoration,
+  truncation, and plot rewind were left for subsequent tasks; existing models
+  were not migrated.
 - Streamlining review: centralized wrapper types in `Component._VALUE_TYPES`,
   simplified operation completion tracking to one `finally` block, and removed
   repetitive copy-memo setup. Exact historian length/count checks now belong to
@@ -86,40 +87,66 @@ task, run its relevant checks, and update this file before starting another.
   histories without adding a special mode to the layout helper. Shared copying,
   identity metadata, and weak handle registration remain part of the core design.
 
-## Next: task 4
+## Completed: task 4
 
-Implement `Model.restore(saved)` and historian truncation:
+- Added `Model.restore(saved)` in `src/esclab/simulate.py`. It checks the active
+  operation, finalization state, handle type/owner/registry membership, layout
+  signature, and retained historian/plot prefixes before changing the model.
+- Extracted `_copy_checkpoint_values()` for capture and restore to share copying
+  semantics and contextual errors. Restoration prepares fresh independent
+  payloads before any live mutation and preserves aliases across categories.
+- Restores all tracked wrapper values, numerical connection data, effective
+  public settings, model flags/clock, and diagnostics into the existing objects.
+  Removes trial-only public data settings; private/callable settings and ordinary
+  component/model attributes remain outside snapshot ownership.
+- Truncates historian lists in place and restores each deferred plotter's
+  cursor, update counter, and fallback timestep. Already-prepared network
+  analysis, execution order, locked I/O, plot allocations, initialization flags,
+  and actual session wall time remain intact. Progress throttling resets.
+- Invalidates registered descendants at strictly later saved step counts after
+  successful restoration. Ancestors, same-boundary alternatives, and the chosen
+  handle remain reusable; discarded descendants do not revive on a later branch.
+- Extended copy-hook operation guards to restoration. Failed steps can restore
+  a valid earlier checkpoint, including partially appended histories; successful
+  restoration re-establishes `_checkpoint_boundary`. Finalization stays terminal.
+- Interim plotting policy: unbuilt deferred buffers can rewind. Any plotter
+  with built widgets causes restore to reject before mutation, including a
+  deferred plotter already displayed. Task 5 will remove that restriction by
+  implementing immediate redraw. No plot rendering code was changed here.
+- Added 42 cases in `tests/test_checkpoint_restore.py`: scalar/vector stateful
+  and coupled-solver continuation, changed numerical settings, independent
+  repeated retries, settings cleanup, lineage, invalid handles/layouts, failed
+  copy preparation, missing prefixes, failed-step recovery, initial/deferred
+  buffer restoration, built-widget rejection, active-call guards, finalization,
+  and model-owned random-generator replay.
+- Shared layout errors are now operation-neutral. Updated capture assertions,
+  README, and contract status without changing the snapshot contents or naming
+  policy. No model/component migration or final lifecycle audit was performed.
 
-1. Validate handle type, owner, membership in `_checkpoints`, inactive operation,
-   pending finalization, current layout signature, and retained prefix lengths.
-   Layout validation must not rename changed members. Allow restoration after an
-   interrupted step; `_checkpoint_boundary=False` prevents capture, not restore.
-2. Require every retained prefix to remain available and the structural
-   signature to match. `_checkpoint_layout()` collects actual series lengths;
-   exact `len(series) == _step_count` validation is now capture-only, allowing
-   restore to inspect partially appended step records. The layout helper still
-   checks component registration, series names/types, and plot cursor bounds.
-3. Prepare fresh copies of `_values` with shared deep-copy semantics before
-   changing any live values, history, or handle validity. Preserve existing
-   wrapper/connection/settings objects and remove trial-only public instance
-   settings, including resolving saved class-default values correctly.
-   Extend the operation guard so copy hooks cannot advance the simulation
-   during restore preparation either.
-4. Restore clock/flags, all values and diagnostics, and truncate historian lists
-   in place. Preserve already-prepared topology, locked I/O, plot allocations,
-   and initialization flags. Set `_checkpoint_boundary=True` only on success;
-   reset progress throttling while preserving actual session wall time.
-5. Invalidate registered handles at strictly later saved `_step_count` values
-   only after validation/copy preparation succeeds. Keep the selected handle,
-   ancestors, and same-boundary alternatives reusable; invalidated descendants
-   must not revive when a new branch reaches their old time/count.
-6. Coordinate plotter positions with task 5. Clearly document any interim
-   plotting limitation instead of silently leaving discarded plot records
-   visible or available for export.
-7. Add round-trip continuation tests, mutable repeated-retry tests, invalid
-   handle/layout tests, variable-step and initial-state tests, and failed-step
-   recovery tests. Update this handoff; leave plot rendering to task 5 and the
-   final lifecycle audit to task 6.
+## Next: task 5
+
+Implement plotter rewind and redraw in `src/esclab/plotting/online_plotter.py`:
+
+1. Add one explicit plotter truncation/restoration operation using saved cursor,
+   counter, and fallback timestep. Preserve allocated buffers and existing
+   scalar/vector signal shapes; do not reconstruct history from timestamps.
+2. Use that operation from `Model.restore()` in place of direct cursor updates,
+   and remove the preflight rejection of built widgets. Retain the prefix and
+   layout validations before live mutation.
+3. Refresh existing curves, array members, percentile bounds/fills, convergence
+   and iteration bars, and follow ranges immediately regardless of update_every.
+   Preserve manual view preferences and reset tooltip caches/markers.
+4. Explicitly clear every artist when restoring to zero records. Existing
+   refresh/render methods currently return early for empty histories, leaving
+   graphics visible. Unbuilt deferred plots must truncate without creating Qt
+   widgets; already-displayed deferred plots need the same redraw as live ones.
+5. Replace the temporary built-widget rejection tests with functional live and
+   displayed-deferred rewind tests. Cover scalar/array modes, empty histories,
+   per-plotter time units, variable timestep widths, multiple restores, exports,
+   and continued logging after truncation. Preserve the task 4 round-trip tests.
+6. Update README/contract to remove the interim restriction and update this
+   handoff. Leave the final lifecycle audit and representative example for
+   tasks 6 and 7.
 
 The two baseline array-example plot-mode assertion failures below are unrelated
 to State; preserve the current sample configuration unless separately asked
@@ -197,3 +224,9 @@ mismatch; details and verification are recorded below.
 - Streamlining review: repeated the final task 3 full-suite command after the
   refactor: 312 passed, the same 3 baseline failures deselected. No snapshot
   fields or public behavior were removed. `git diff --check` passed.
+- Task 4: the final full-suite command recorded above passed 354 tests, with the
+  same 3 baseline failures deselected. This includes all 42 new restore cases.
+  Confirmed a clean Python process exit (0). A focused run earlier passed 111
+  capture/restore/State/finalization cases before the last initial-buffer case
+  was added. `git diff --check`, new-file whitespace, local Markdown links, and
+  checklist consistency checked. Built-widget redraw is explicitly unimplemented.
