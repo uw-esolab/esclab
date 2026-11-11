@@ -67,6 +67,9 @@ before the first step. It does not execute a timestep. A save point represents
 the state needed for the next `step()` call, with the engine's existing time
 convention: a step records at its current time and then advances the clock.
 Variable positive timesteps are supported.
+For example, with a one-second timestep, a save point at `model.time == 2`
+retains records at times 0 and 1. Restoring it appends no record. An
+iteration-limited step still counts as completed under existing engine behavior.
 
 Restore resets inputs, outputs, parameters, States, numerical connection memory,
 run settings, and simulation bookkeeping. Apply new conditions **after** restore
@@ -78,6 +81,37 @@ The historian keeps one retained timeline. Copy prediction results before
 restoring if you need them afterward; a shallow copy of the historian dictionary
 would still refer to the lists that restoration truncates. Live and displayed
 deferred plots redraw immediately. Unbuilt deferred plots stay deferred.
+
+## What a save point contains
+
+Snapshots are created only when `checkpoint()` is called. They copy the following
+values and retain positions in the existing history:
+
+| Category | Restored information |
+| --- | --- |
+| Component values | `.v` of every Input, Output, Parameter, and State, connected or unconnected |
+| Connections | Warm-start values, convergence errors, iteration logs, tolerances, learning rates, and logging depth |
+| Run context | Clock, completed-step count, iteration and first-step flags |
+| Settings | Effective public data settings, including inherited defaults, timestep, stop time, and automatic finalization |
+| Diagnostics | Connection and network-solver diagnostics from the saved boundary |
+| History and plots | Retained list lengths, plot cursors, update counters, and fallback timestep |
+
+Trial-only public data settings are removed on restore. Private and callable
+settings attributes are outside the snapshot. Changing Settings class
+definitions during a rewindable run is unsupported.
+
+Copying preserves shared references within tracked data while keeping each
+snapshot and restored attempt independent. Tracked payloads must be copyable
+data, without references to live models, components, ports, connections, GUI
+objects, or external resources.
+
+Historical prefixes are retained by reference, not duplicated or reconstructed.
+Do not edit earlier records, replace historian lists, or overwrite retained plot
+buffers. The historian records outputs and simulation statistics; Inputs and
+States are not automatically historized. Restore preserves prepared network
+structures and plot allocations and does not rerun `presim_setup()`. Actual
+session wall time continues through retries, while progress reporting resets.
+Zoom, pan, fonts, and trace visibility are not rewound.
 
 ## Make component memory rewindable
 
@@ -160,8 +194,10 @@ save-point validity already reflect the restored boundary; repair the display
 problem and restore the same checkpoint again if needed. There is no general
 rollback of GUI or external side effects.
 
+An invalid argument type raises `TypeError`; a foreign or invalidated handle
+raises `ValueError`. Lifecycle, layout, retained-prefix, and copy failures raise
+`RuntimeError`. Copy failures identify the offending value and chain the
+original exception.
+
 Arbitrary timestamp rewind, interpolation, negative steps, and rollback inside
-the convergence loop are outside this feature. See the
-[checkpoint contract](time_rewind_contract.md) for exact captured fields and
-validation rules, and [implementation progress](time_rewind_progress.md) for
-the audit and verification record.
+the convergence loop are outside this feature.

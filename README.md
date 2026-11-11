@@ -119,9 +119,6 @@ python -X utf8 -m esclab.models.sample_rewind --no-plots
 ```
 
 Omit `--no-plots` to display the accepted run, or use `--live` to watch the rewind.
-The [checkpoint contract](docs/time_rewind_contract.md) defines the exact behavior;
-the [implementation record](docs/time_rewind_progress.md) lists completed work
-and regression checks.
 
 * `template_model.py` provides a template for building new system models
 * `template_component.py` provides a template for a component library
