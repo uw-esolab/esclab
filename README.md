@@ -105,10 +105,10 @@ cannot be retried, since earlier hooks may already have produced side effects.
 Post-simulation results should generally be stored as separate component
 attributes: changes to outputs in these hooks do not rewrite history or plots.
 
-Explicit simulation checkpoints are planned. The
-[time rewind contract](docs/time_rewind_contract.md) defines the proposed behavior,
-and the [implementation progress](docs/time_rewind_progress.md) tracks the work.
-The checkpoint APIs are not implemented yet.
+Explicit simulation checkpoints are in development. `model.checkpoint()` can
+capture a save point; restoration is not implemented yet. The
+[time rewind contract](docs/time_rewind_contract.md) defines the behavior, and the
+[implementation progress](docs/time_rewind_progress.md) tracks the remaining work.
 
 * `template_model.py` provides a template for building new system models
 * `template_component.py` provides a template for a component library

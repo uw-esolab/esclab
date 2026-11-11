@@ -1,7 +1,7 @@
 # Explicit simulation checkpoints
 
-Status: implementation contract. `Component.State` and `Component.get_states()`
-are implemented; `Model.checkpoint()` and `Model.restore()` are still planned.
+Status: implementation contract. `Component.State`, `Component.get_states()`, and
+`Model.checkpoint()` are implemented; `Model.restore()` is still planned.
 See [implementation progress](time_rewind_progress.md) for remaining tasks and
 handoff notes.
 
@@ -24,7 +24,7 @@ checkpoint serialization are outside this version's scope.
 
 ## Public API and lifecycle
 
-The proposed APIs are `saved = model.checkpoint()` and `model.restore(saved)`.
+The APIs are `saved = model.checkpoint()` and the planned `model.restore(saved)`.
 `checkpoint()` returns an opaque handle owned by that model. `restore()` returns
 `None`; it does not execute a timestep or call component calculation hooks.
 
@@ -113,10 +113,14 @@ automatically added to the historian. Its name can identify it in diagnostics.
 `component.get_states()` returns a tuple of State wrappers. It discovers states
 on demand, including declarations made after an earlier discovery call, without
 assigning or updating names. The common `auto_assign_names()` pass names States
-alongside inputs and outputs after setup, using
+alongside inputs, outputs, and parameters after setup, using
 `component_name.attribute_name` and requiring a named component. A State declared
 after initialization is immediately discoverable; checkpoint capture must use
 that same naming pass before recording its layout and diagnostics.
+
+Checkpoint capture uses this common pass before collecting values. It discovers
+Parameters together with the other wrapper types and does not rely on cached
+input/output discovery for its layout inventory.
 
 Values may be scalars, arrays, or other independently deep-copyable data such as
 lists and dictionaries. Tracked payloads must not depend on copying live model,

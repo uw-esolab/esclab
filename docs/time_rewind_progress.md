@@ -8,7 +8,7 @@ task, run its relevant checks, and update this file before starting another.
 
 - [x] 1. Document the checkpoint contract.
 - [x] 2. Add `Component.State` and automatic discovery.
-- [ ] 3. Implement checkpoint capture.
+- [x] 3. Implement checkpoint capture.
 - [ ] 4. Implement restoration and historian truncation.
 - [ ] 5. Add plotter rewind support.
 - [ ] 6. Integrate lifecycle safeguards.
@@ -43,37 +43,89 @@ task, run its relevant checks, and update this file before starting another.
 - Added `tests/test_component_state.py` with 25 cases and extended the existing
   `tests/test_iop_value_protocol.py` fixture to include State (32 more cases).
 - Existing component libraries and models were not migrated. Checkpoint capture
-  and restoration APIs remain unimplemented.
+  and restoration were left for subsequent tasks.
 
-## Next: task 3
+## Completed: task 3
 
-Implement explicit checkpoint capture in `src/esclab/simulate.py`:
+- Added `Model.checkpoint()` and a private, frozen, identity-based `_Checkpoint`
+  handle in `src/esclab/simulate.py`. Capture initializes lazily, includes the
+  initial boundary, and records all tracked values, numerical connection data,
+  effective public settings, step flags, and network diagnostics.
+- Mutable payloads are deep-copied with a shared memo so aliases across States,
+  ports, parameters, settings, connection memory, and diagnostics survive.
+  References to this model's framework objects are kept in layout metadata and
+  rejected inside copied payloads. Copy failures identify their source and chain the
+  original exception. Handles register only after complete successful capture.
+- `_checkpoint_layout()` inventories all wrapper types without naming side
+  effects. The common `auto_assign_names()` pass now includes Parameters and
+  runs before capture to name late declarations. Discovery remains separate.
+- Layout metadata holds framework references, a comparable identity/metadata
+  signature, historian series references/retained lengths, and each plotter's
+  cursor, update counter, and fallback timestep. It does not copy historical
+  prefixes or allocate/build plot widgets. Component signatures use model
+  attribute order, so initial execution-order preparation does not change them.
+- `_checkpoints` is a `WeakSet` of live handles, with ownership on each handle.
+  This is the registry task 4 can use for descendant invalidation; no checkpoint
+  snapshots are made by ordinary steps, and unused handles are collectible.
+- Added `_active_operation`, `_checkpoint_boundary`, and a small operation
+  decorator on initialization, stepping, and finalization. Capture is rejected
+  during those calls, during recursive capture, after interrupted initialization
+  or stepping, and after finalization starts. Successful initialization no-ops
+  do not erase a failed-step marker. Copy hooks cannot advance the model during
+  capture. Existing default finalization and forward stepping remain intact.
+- Added 37 tests in `tests/test_checkpoint_capture.py`, covering initial and
+  variable-step boundaries, all value categories, settings inheritance, alias
+  preservation, diagnostics, plot/history positions, model-owned RNG copying,
+  handle lifetime, copy errors, callbacks, partial logging failures, and guards.
+- Updated README and contract implementation status. Restoration, truncation,
+  and plot rewind remain unimplemented; no existing models were migrated.
+- Streamlining review: centralized wrapper types in `Component._VALUE_TYPES`,
+  simplified operation completion tracking to one `finally` block, and removed
+  repetitive copy-memo setup. Exact historian length/count checks now belong to
+  capture rather than layout collection, so restoration can inspect interrupted
+  histories without adding a special mode to the layout helper. Shared copying,
+  identity metadata, and weak handle registration remain part of the core design.
 
-1. Introduce a model-owned opaque checkpoint handle and `Model.checkpoint()`.
-   Initialize lazily if necessary and capture only valid between-step boundaries
-   while finalization is pending. Include an initial, zero-record checkpoint.
-   Use the common naming pass for any State declared after initialization;
-   discovery must remain free of naming side effects.
-2. Use the contract's snapshot table: capture every tracked value, connection
-   runtime/numerical setting, clock/step flag, effective settings value, network
-   diagnostic, and historian/plotter position. `get_states()` is available;
-   parameter discovery still needs implementation.
-3. Keep live framework references separate from the copied value payload. Use
-   shared deep-copy semantics for the payload and identify copy failures by the
-   offending component value or setting. Preserve aliases within tracked data.
-4. Record layout identities and retained-history positions for task 4's restore
-   validation and descendant invalidation. Do not duplicate historical prefixes
-   or introduce snapshots on every step.
-5. Test capture independence, initial/setup State discovery, default and
-   overridden settings, connection memory, layout metadata, and rejection during
-   active calls/finalization. Add the minimum necessary lifecycle bookkeeping
-   now; task 6 remains the integration audit.
-6. Update this handoff with files changed, commands/results, limitations, and
-   the next task. Stop before restoration/historian truncation implementation.
+## Next: task 4
+
+Implement `Model.restore(saved)` and historian truncation:
+
+1. Validate handle type, owner, membership in `_checkpoints`, inactive operation,
+   pending finalization, current layout signature, and retained prefix lengths.
+   Layout validation must not rename changed members. Allow restoration after an
+   interrupted step; `_checkpoint_boundary=False` prevents capture, not restore.
+2. Require every retained prefix to remain available and the structural
+   signature to match. `_checkpoint_layout()` collects actual series lengths;
+   exact `len(series) == _step_count` validation is now capture-only, allowing
+   restore to inspect partially appended step records. The layout helper still
+   checks component registration, series names/types, and plot cursor bounds.
+3. Prepare fresh copies of `_values` with shared deep-copy semantics before
+   changing any live values, history, or handle validity. Preserve existing
+   wrapper/connection/settings objects and remove trial-only public instance
+   settings, including resolving saved class-default values correctly.
+   Extend the operation guard so copy hooks cannot advance the simulation
+   during restore preparation either.
+4. Restore clock/flags, all values and diagnostics, and truncate historian lists
+   in place. Preserve already-prepared topology, locked I/O, plot allocations,
+   and initialization flags. Set `_checkpoint_boundary=True` only on success;
+   reset progress throttling while preserving actual session wall time.
+5. Invalidate registered handles at strictly later saved `_step_count` values
+   only after validation/copy preparation succeeds. Keep the selected handle,
+   ancestors, and same-boundary alternatives reusable; invalidated descendants
+   must not revive when a new branch reaches their old time/count.
+6. Coordinate plotter positions with task 5. Clearly document any interim
+   plotting limitation instead of silently leaving discarded plot records
+   visible or available for export.
+7. Add round-trip continuation tests, mutable repeated-retry tests, invalid
+   handle/layout tests, variable-step and initial-state tests, and failed-step
+   recovery tests. Update this handoff; leave plot rendering to task 5 and the
+   final lifecycle audit to task 6.
 
 The two baseline array-example plot-mode assertion failures below are unrelated
 to State; preserve the current sample configuration unless separately asked
 to reconcile it with those tests.
+The full task 3 suite also exposed a separate baseline network-layout test
+mismatch; details and verification are recorded below.
 
 ## Decisions later tasks must preserve
 
@@ -123,3 +175,25 @@ to reconcile it with those tests.
   Re-ran the task 2 command above with
   `-k "not test_sample_model_short_run"`: 184 passed, 2 deselected. These are the
   two pre-existing failures the user asked to ignore. `git diff --check` passed.
+- Task 3 initial full-suite run: 308 passed, 1 failed, 2 deselected (the two known
+  array-example failures). The failure is
+  `tests/test_network_graph_api.py::test_pid_flow_layered_y_positions_spread_branches_and_recenter_merge`:
+  the test omits the helper's required `adjacency`, `layers`, and `order_index`
+  arguments. Reproduced the same failure with the committed `HEAD` version of
+  `simulate.py` loaded in an isolated Python process; neither the network helper
+  nor that test was changed. This is another pre-existing mismatch.
+- Task 3 final full-suite run: 312 passed, 3 deselected, including all 37 new
+  capture cases. Excluded only the three verified pre-existing failures:
+
+  ```powershell
+  $env:PYTHONPATH = "$env:TEMP/esclab-test-deps;$env:TEMP/esclab-plot-deps;C:/repositories/esclab/src"
+  $env:QT_QPA_PLATFORM = "offscreen"
+  python -m pytest tests -p no:cacheprovider -q -k "not test_sample_model_short_run and not test_pid_flow_layered_y_positions_spread_branches_and_recenter_merge"
+  ```
+
+- Task 3: `git diff --check`, new-file whitespace checks, local Markdown links,
+  and task checklist consistency checked. No restoration or rewind rendering
+  tests are claimed at this stage.
+- Streamlining review: repeated the final task 3 full-suite command after the
+  refactor: 312 passed, the same 3 baseline failures deselected. No snapshot
+  fields or public behavior were removed. `git diff --check` passed.

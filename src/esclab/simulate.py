@@ -1,5 +1,8 @@
 import copy
 from collections import deque
+from dataclasses import dataclass
+from functools import wraps
+from weakref import WeakSet
 import numpy as np
 import sys
 import time 
@@ -9,6 +12,49 @@ import os
 from esclab.plotting import OnlinePlotter, NetworkTopologyView
 
 _NOT_SET = object()
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class _Checkpoint:
+    """Opaque handle; live layout references are separate from copied values."""
+    _owner: object
+    _layout: dict
+    _values: dict
+
+
+class _CheckpointMemo(dict):
+    """Share copied payloads while rejecting references into the live framework."""
+    def __init__(self, live_objects):
+        super().__init__()
+        self._live_objects = {id(obj) for obj in live_objects}
+
+    def get(self, key, default=None):
+        if key in self._live_objects:
+            raise TypeError("Tracked data references a live simulation object.")
+        return super().get(key, default)
+
+
+def _track_model_operation(method):
+    """Keep checkpoint capture outside active or interrupted simulation calls."""
+    @wraps(method)
+    def tracked(self, *args, **kwargs):
+        previous = self._active_operation
+        if previous == 'checkpoint':
+            raise RuntimeError(f"Cannot {method.__name__} during checkpoint capture.")
+        tracks_boundary = method.__name__ == 'step' or (
+            method.__name__ == 'initialize' and not self.is_initialized
+        )
+        self._active_operation = method.__name__
+        completed = False
+        try:
+            result = method(self, *args, **kwargs)
+            completed = True
+            return result
+        finally:
+            if tracks_boundary:
+                self._checkpoint_boundary = completed
+            self._active_operation = previous
+    return tracked
 
 # ------------------------------------------------------------------------
 class Connection:
@@ -226,6 +272,8 @@ class Component:
             super().__init__()
             self.v = value
             self.units = units
+
+    _VALUE_TYPES = (Input, Output, Parameter, State)
     
     # ------------------------------------------------------------------------
     #  Component class methods
@@ -240,7 +288,7 @@ class Component:
         # value assignments share between multiple class instances.
         for cls in type(self).__mro__:
             for attr_name, attr_val in vars(cls).items():
-                if isinstance(attr_val, (Component.Input, Component.Output, Component.Parameter, Component.State)):
+                if isinstance(attr_val, Component._VALUE_TYPES):
                     if attr_name not in self.__dict__:
                         # A subclass may hide an inherited State with an ordinary attribute.
                         if isinstance(attr_val, Component.State) and getattr(type(self), attr_name) is not attr_val:
@@ -362,7 +410,7 @@ class Component:
         """
         Called automatically by the model during initialization.
 
-        Automatically assign names to inputs, outputs, and states based on the
+        Automatically assign names to inputs, outputs, parameters, and states based on the
         component's name and their attribute names. Return only output names
         for inclusion in the historian.
         """
@@ -374,7 +422,7 @@ class Component:
                 mo = getattr(self, member)
             except Exception:
                 continue
-            if isinstance(mo, (Component.Input, Component.Output, Component.State)):
+            if isinstance(mo, Component._VALUE_TYPES):
                 if self.name == '':
                     raise RuntimeError(f"Internal error: component {type(self).__name__} has no name assigned. Please assign a name to the component before calling auto_assign_names().")
                 mo.name = self.name + '.' + member
@@ -389,12 +437,12 @@ class Component:
             existing = object.__getattribute__(self, name)
         except AttributeError:
             existing = None
-        if isinstance(existing, (Component.Input, Component.Output, Component.Parameter, Component.State)):
+        if isinstance(existing, Component._VALUE_TYPES):
             if isinstance(existing, Component.State) and name not in self.__dict__:
                 # Constructors may assign a State before calling super().__init__().
                 existing = copy.copy(existing)
                 object.__setattr__(self, name, existing)
-            existing.v = value.v if isinstance(value, (Component.Input, Component.Output, Component.Parameter, Component.State)) else value
+            existing.v = value.v if isinstance(value, Component._VALUE_TYPES) else value
         else:
             object.__setattr__(self, name, value)
 
@@ -609,6 +657,9 @@ class Model:
         # Internal flag to track whether stepping has begun
         self._has_started_stepping = False
         self._finalization_state = "pending"  # pending, running, completed, or failed
+        self._active_operation = None
+        self._checkpoint_boundary = True
+        self._checkpoints = WeakSet()
         # Internal bookkeeping for network equation building and solving
         self._output_owner_by_id = {}
         self._input_owner_by_id = {}
@@ -1388,10 +1439,11 @@ class Model:
         compstr = " → ".join([component.name for component in self._components])
         print("⏣ Component call order | " + compstr)
             
+    @_track_model_operation
     def initialize(self):
         """
         Initialize the model before running the simulation. This will automatically call the
-        presim_setup() method of each component, and assign names to all inputs and outputs.
+        presim_setup() method of each component, and name all value wrappers.
 
         The components are given access to the model under the attributed <component>.model, 
         which can be used to access settings and model flags.
@@ -1449,7 +1501,7 @@ class Model:
 
                 # Handle component presim_setup here
                 itemobj.presim_setup()
-                # Automatically assign names to all inputs and outputs of this component 
+                # Name all component values; only outputs become historian series.
                 cnames = itemobj.auto_assign_names()
                 # Add this component to the model's list of components
                 self._components.append(itemobj)
@@ -1465,6 +1517,7 @@ class Model:
         return 
 
     # ----------------------------------------------------------------------- 
+    @_track_model_operation
     def finalize(self):
         """Call component postsim_calcs() once, in component execution order.
 
@@ -1493,6 +1546,152 @@ class Model:
         self._finalization_state = "completed"
 
     # -----------------------------------------------------------------------
+    def _checkpoint_layout(self):
+        """Describe the current layout without copying data or changing names.
+
+        The signature contains identities and metadata, never numeric wrappers
+        whose equality operators could compare array values. Component order
+        follows model attributes, independently of execution-order preparation.
+        """
+        components = []
+        for attribute in dir(self):
+            item = getattr(self, attribute)
+            if isinstance(item, Component):
+                components.append((attribute, item))
+        if sorted(id(item) for _, item in components) != sorted(map(id, self._components)):
+            raise RuntimeError("Cannot checkpoint: model components changed after initialization.")
+
+        items, item_signature = [], []
+        connections, connection_signature = [], []
+        for _, component in components:
+            for attribute in dir(component):
+                item = getattr(component, attribute)
+                if not isinstance(item, Component._VALUE_TYPES):
+                    continue
+                items.append(item)
+                item_signature.append((
+                    id(component), attribute, id(item), type(item), item.name,
+                    item.units, item.is_connected,
+                ))
+                if isinstance(item, Component.Input) and item.connection is not None:
+                    connection = item.connection
+                    connections.append(connection)
+                    connection_signature.append((
+                        id(item), id(connection), id(connection.source), connection.solve_group,
+                    ))
+
+        expected_series = {'time', 'timestep', 'iterations'}
+        expected_series.update(item.name for item in items if isinstance(item, Component.Output))
+        if set(self.historian) != expected_series:
+            raise RuntimeError("Cannot checkpoint: historian series do not match the model outputs.")
+        series = []
+        for name, history in sorted(self.historian.items()):
+            if not isinstance(history, list):
+                raise RuntimeError(f"Cannot checkpoint: inconsistent historian series {name!r}.")
+            series.append((name, history, len(history)))
+
+        plotters, plotter_signature = [], []
+        for plotter in self._plotters:
+            if not 0 <= plotter._fill_idx <= plotter._capacity:
+                raise RuntimeError("Cannot checkpoint: inconsistent plotter position.")
+            plotters.append((plotter, plotter._fill_idx, plotter.current_step, plotter._timestep))
+            sources = tuple(
+                tuple((id(item), id(getattr(item, '_series', None))) for item in axis)
+                for axis in (plotter.y1_items, plotter.y2_items or [])
+            )
+            plotter_signature.append((id(plotter), sources))
+
+        return {
+            'signature': {
+                'components': tuple((attribute, id(item), type(item), item.name) for attribute, item in components),
+                'items': tuple(item_signature),
+                'connections': tuple(connection_signature),
+                'settings': (id(self.settings), type(self.settings)),
+                'historian': (id(self.historian), tuple((name, id(history)) for name, history, _ in series)),
+                'plotters': tuple(plotter_signature),
+            },
+            'components': tuple(item for _, item in components),
+            'items': tuple(items),
+            'connections': tuple(connections),
+            'settings': self.settings,
+            'historian': self.historian,
+            'series': tuple(series),
+            'plotters': tuple(plotters),
+        }
+
+    def checkpoint(self):
+        """Capture an explicit, reusable save point for this model.
+
+        Initializes lazily and captures values at a completed step boundary,
+        including the initial boundary. Historical prefixes and GUI objects are
+        retained by reference; mutable simulation values are copied together.
+        Capture is forbidden during simulation calls and after finalization has
+        started. Model.restore() is a separate implementation stage.
+        """
+        if self._active_operation is not None:
+            raise RuntimeError(f"Cannot checkpoint during {self._active_operation}.")
+        if self._finalization_state != 'pending':
+            raise RuntimeError("Cannot checkpoint after finalization has started.")
+        if not self._checkpoint_boundary:
+            raise RuntimeError("Cannot checkpoint after an interrupted simulation call.")
+        if not self.is_initialized:
+            self.initialize()
+
+        self._active_operation = 'checkpoint'
+        try:
+            # Use the common naming path for declarations added after initialization.
+            for component in self._components:
+                component.auto_assign_names()
+            layout = self._checkpoint_layout()
+            for name, _, length in layout['series']:
+                if length != self._step_count:
+                    raise RuntimeError(f"Cannot checkpoint: inconsistent historian series {name!r}.")
+            memo = _CheckpointMemo((
+                self, self.settings, self.historian,
+                *layout['components'], *layout['items'], *layout['connections'],
+                *self._plotters, *self._network_views,
+            ))
+
+            def capture(value, label):
+                try:
+                    return copy.deepcopy(value, memo)
+                except Exception as exc:
+                    raise RuntimeError(f"Cannot checkpoint {label}: value cannot be deep-copied.") from exc
+
+            connection_fields = (
+                'source_last_value', 'is_converged', 'err_abs', 'err_rel',
+                'n_iter', 'iter_log', 'has_step_history', 'last_step_is_converged',
+                'last_step_n_iter', 'last_step_err_abs', 'last_step_err_rel',
+                'tol_rel', 'tol_abs', 'learn_rate', 'log_n_iter',
+            )
+            model_fields = (
+                'time', '_step_count', 'iteration', 'is_first_step',
+                'is_first_iteration', 'is_converged', '_network_solver_warned',
+                '_network_solver_reported_issues', 'last_network_solver_diagnostics',
+            )
+            values = {
+                'items': tuple(capture(item.v, item.name) for item in layout['items']),
+                'connections': tuple({
+                    name: capture(getattr(connection, name), f'connection from {connection.source.name}.{name}')
+                    for name in connection_fields
+                } for connection in layout['connections']),
+                'model': {name: capture(getattr(self, name), f'model.{name}') for name in model_fields},
+                'settings': {},
+            }
+            for name in dir(self.settings):
+                if name.startswith('_'):
+                    continue
+                value = getattr(self.settings, name)
+                if not callable(value):
+                    values['settings'][name] = capture(value, f'settings.{name}')
+
+            saved = _Checkpoint(self, layout, values)
+            self._checkpoints.add(saved)
+            return saved
+        finally:
+            self._active_operation = None
+
+    @_track_model_operation
     def step(self, n_steps = 1):
         """
         Parameters
