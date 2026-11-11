@@ -1708,8 +1708,8 @@ class Model:
 
         Values are freshly copied on every restore. Framework identities and
         prepared topology are preserved. A failed step may be restored while
-        finalization is pending. Built plot widgets are temporarily unsupported
-        until plotter redraw support is implemented; deferred buffers can rewind.
+        finalization is pending. Plot buffers are truncated and existing widgets
+        redraw immediately; unbuilt deferred plots remain unbuilt.
         """
         if self._active_operation is not None:
             raise RuntimeError(f"Cannot restore during {self._active_operation}.")
@@ -1733,8 +1733,6 @@ class Model:
             for plotter, length, _, _ in saved._layout['plotters']:
                 if plotter._fill_idx < length:
                     raise RuntimeError("Cannot restore: retained plot prefix is missing.")
-                if hasattr(plotter, 'win'):
-                    raise RuntimeError("Cannot restore built plot widgets yet; use deferred plots before displaying them.")
 
             values = self._copy_checkpoint_values(saved._layout, saved._values, 'restore')
             later = [
@@ -1757,14 +1755,14 @@ class Model:
             for _, history, length in saved._layout['series']:
                 del history[length:]
             for plotter, length, counter, timestep in saved._layout['plotters']:
-                plotter._fill_idx = length
-                plotter.current_step = counter
-                plotter._timestep = timestep
+                plotter.truncate(length, counter, timestep)
 
             self._checkpoints.difference_update(later)
             self._last_progress_step = -1
             self._last_progress_wall_clock = 0.0
             self._checkpoint_boundary = True
+            if saved._layout['plotters']:
+                OnlinePlotter.process_ui_events(force=True)
         finally:
             self._active_operation = None
 

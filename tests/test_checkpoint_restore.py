@@ -387,7 +387,7 @@ def test_initial_restore_keeps_prepared_plot_buffers_and_restarts_at_zero():
 
 
 @pytest.mark.parametrize('live', [True, False])
-def test_built_plot_widgets_are_rejected_without_changing_the_model(live):
+def test_built_plot_widgets_restore_without_rebuilding(live):
     model = make_model()
     model.add_plotter(model.z_source.signal, show_live=live)
     plotter = model._plotters[0]
@@ -396,12 +396,13 @@ def test_built_plot_widgets_are_rejected_without_changing_the_model(live):
         model.step()
         if not live:
             plotter._finalize()
-        before = copy.deepcopy(model.historian)
-        with pytest.raises(RuntimeError, match='built plot widgets'):
-            model.restore(saved)
-        assert model.time == 1
-        assert plotter._fill_idx == 1
-        assert_history_equal(model.historian, before)
+        widget = plotter.win
+        model.restore(saved)
+        assert plotter.win is widget
+        assert model.time == 0
+        assert plotter._fill_idx == 0
+        assert not any(model.historian.values())
+        assert plotter.y1_lines[0].xData is None or plotter.y1_lines[0].xData.size == 0
     finally:
         if hasattr(plotter, 'win'):
             OnlinePlotter.tab_widget.removeTab(OnlinePlotter.tab_widget.indexOf(plotter.win))

@@ -698,8 +698,9 @@ class OnlinePlotter:
         self._setup_strip_tooltip()
 
     def _finalize(self):
-        """Build Qt widgets and render all buffered data. Called from wait_for_plots() for deferred plotters."""
-        self._build_widgets()
+        """Build deferred widgets once and refresh the retained buffered data."""
+        if not hasattr(self, 'win'):
+            self._build_widgets()
         self.__refresh_plot()
 
     @classmethod
@@ -817,6 +818,19 @@ class OnlinePlotter:
         self._step_timesteps = _grow(self._step_timesteps)
         self._capacity = new_cap
 
+    def truncate(self, length, current_step, timestep):
+        """Retain a saved buffer prefix and immediately redraw existing widgets."""
+        if not isinstance(length, (int, np.integer)) or not 0 <= length <= self._fill_idx:
+            raise ValueError('Cannot truncate: retained plot prefix is unavailable.')
+        self._fill_idx = length
+        self.current_step = current_step
+        self._timestep = timestep
+        if hasattr(self, 'win'):
+            self._tooltip_last_idx = -1
+            self._tip_label.hide()
+            self._tooltip_vline.hide()
+            self.__refresh_plot()
+
     def log_step(self, time, conv_fraction=0.0, iter_fraction=0.0, timestep=None):
         """Buffer a step with time and timestep supplied in seconds."""
         values = []
@@ -860,10 +874,7 @@ class OnlinePlotter:
 
     def __refresh_plot(self):
         n = self._fill_idx
-        if n == 0:
-            return
-
-        if self._auto_follow:
+        if self._auto_follow and n:
             x_view = self.x_data[:n]
             x_start = x_view[max(0, n - self.nmax_points)]
             x_end = x_view[n - 1]
@@ -878,8 +889,6 @@ class OnlinePlotter:
         latter doesn't add new data but does change which slice of the buffers is visible.
         """
         n = self._fill_idx
-        if n == 0:
-            return
         x_view = self.x_data[:n]
 
         # Only render points that fall in (or near) the current view: rendering
@@ -923,6 +932,8 @@ class OnlinePlotter:
         if self._iter_bar_item is not None:
             self.ax_iter.removeItem(self._iter_bar_item)
             self._iter_bar_item = None
+        if n == 0:
+            return
         iter_data = self.iter_data[start_idx:end_idx]
         iter_widths = self._step_timesteps[start_idx:end_idx]
         iter_brushes = [self._iter_fraction_to_brush(f) for f in iter_data]
@@ -992,7 +1003,7 @@ class OnlinePlotter:
         for member, line in member_lines:
             line.setData(x, values[:, member])
         if bounds is not None:
-            lower, upper = np.percentile(values, config['percentiles'], axis=1)
+            lower, upper = np.percentile(values, config['percentiles'], axis=1) if len(values) else ([], [])
             bounds[0].setData(x, lower)
             bounds[1].setData(x, upper)
 
