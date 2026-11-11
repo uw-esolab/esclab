@@ -1,4 +1,4 @@
-"""Input, Output, and Parameter expose the stored value's array protocols."""
+"""Input, Output, Parameter, and State expose the stored value's array protocols."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -6,7 +6,7 @@ import pytest
 from esclab.simulate import Component
 
 
-@pytest.fixture(params=[Component.Input, Component.Output, Component.Parameter])
+@pytest.fixture(params=[Component.Input, Component.Output, Component.Parameter, Component.State])
 def wrap(request):
     def make_wrapper(value):
         wrapper = request.param()

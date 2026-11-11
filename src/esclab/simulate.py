@@ -96,7 +96,7 @@ class Component:
     # ------------------------------------------------------------------------
     class __iop_base:
         """
-        Base for Input, Parameter, and Output classes.
+        Base for Input, Parameter, Output, and State classes.
 
         Contains the value (v), units, name, but no connection status.
         Numeric values may be scalars or NumPy vectors, with shape (m,)
@@ -214,24 +214,41 @@ class Component:
             self.units = units
             self.std_dev = std_dev
     # ----------- end class Parameter -----------------------------------------
+
+    class State(__iop_base):
+        """Internal component memory to include in explicit checkpoints.
+
+        Values may be scalars, arrays, or other deep-copyable data. States
+        support the same value operations as parameters, but cannot be
+        connected and are not automatically recorded in the historian.
+        """
+        def __init__(self, value=float('nan'), units=''):
+            super().__init__()
+            self.v = value
+            self.units = units
     
     # ------------------------------------------------------------------------
     #  Component class methods
     # ------------------------------------------------------------------------
     def __init__(self):
         """
-        Define inputs, outputs, and parameters. 
+        Define inputs, outputs, parameters, and states.
         """
-        # Create per-instance copies of all Input/Output/Parameter **class** attributes.
+        # Create per-instance copies of all Input/Output/Parameter/State class attributes.
         # Without this, subclass instances that don't manually instantiate new members of the 
         # same name will share the same mutable objects, causing auto_assign_names() and 
         # value assignments share between multiple class instances.
         for cls in type(self).__mro__:
             for attr_name, attr_val in vars(cls).items():
-                if isinstance(attr_val, (Component.Input, Component.Output, Component.Parameter)):
+                if isinstance(attr_val, (Component.Input, Component.Output, Component.Parameter, Component.State)):
                     if attr_name not in self.__dict__:
+                        # A subclass may hide an inherited State with an ordinary attribute.
+                        if isinstance(attr_val, Component.State) and getattr(type(self), attr_name) is not attr_val:
+                            continue
                         instance_item = copy.copy(attr_val)
-                        if isinstance(attr_val.v, np.ndarray):
+                        if isinstance(attr_val, Component.State):
+                            instance_item.v = copy.deepcopy(attr_val.v)
+                        elif isinstance(attr_val.v, np.ndarray):
                             instance_item.v = attr_val.v.copy()
                         object.__setattr__(self, attr_name, instance_item)
         self.trnsys_type = ''     # TRNSYS type number, if applicable <string>
@@ -247,14 +264,14 @@ class Component:
     
     def __scan_io_items(self, item_type):
         """
-        Scan dir(self) once for all inputs or outputs of this component, depending on the
-        item_type argument. Only called the first time each item_type is requested; results
-        are memoized by get_inputs()/get_outputs().
+        Scan dir(self) for inputs, outputs, or states. get_inputs()/get_outputs()
+        memoize their results; get_states() scans on demand. Naming is handled
+        separately by auto_assign_names().
 
         Parameters
         ----------
         item_type : type
-            Component.Input or Component.Output
+            Component.Input, Component.Output, or Component.State
         """
         io_list = []
         for item_name in dir(self):
@@ -311,6 +328,15 @@ class Component:
         if self._io_locked:
             return self._io_locked_connected_outputs
         return tuple(o for o in self._io_all_outputs if o.is_connected)
+
+    def get_states(self):
+        """Return this component's States, including inherited and instance declarations.
+
+        Discovery is not cached, so setup-time or later declarations are visible
+        even if this method was called earlier. Discovery does not change names;
+        auto_assign_names() names states alongside inputs and outputs.
+        """
+        return self.__scan_io_items(Component.State)
     
     def set_values_from_dict(self, values_dict):
         """
@@ -336,9 +362,9 @@ class Component:
         """
         Called automatically by the model during initialization.
 
-        Automatically assign names to all inputs and outputs of this component based on the 
-        component's name and the attribute name of the input/output.
-        Make sure all inputs/outputs have a name assigned
+        Automatically assign names to inputs, outputs, and states based on the
+        component's name and their attribute names. Return only output names
+        for inclusion in the historian.
         """
         # make sure the current component has a name assigned
 
@@ -348,7 +374,7 @@ class Component:
                 mo = getattr(self, member)
             except Exception:
                 continue
-            if isinstance(mo, Component.Input) or isinstance(mo, Component.Output):
+            if isinstance(mo, (Component.Input, Component.Output, Component.State)):
                 if self.name == '':
                     raise RuntimeError(f"Internal error: component {type(self).__name__} has no name assigned. Please assign a name to the component before calling auto_assign_names().")
                 mo.name = self.name + '.' + member
@@ -357,15 +383,18 @@ class Component:
         return allnames
 
     def __setattr__(self, name, value):
-        # Override setattr to allow setting the value of an input or parameter directly, while 
-        # still allowing assignment of new attributes. If the attribute being set already 
-        # exists and is an Input or Parameter, update its value instead of replacing the attribute.
+        # Update existing value wrappers without replacing them. Ordinary assignments
+        # retain their usual behavior; wrapper-to-wrapper assignments store the value.
         try:
             existing = object.__getattribute__(self, name)
         except AttributeError:
             existing = None
-        if isinstance(existing, (Component.Input, Component.Output, Component.Parameter)):
-            existing.v = value.v if isinstance(value, (Component.Input, Component.Output, Component.Parameter)) else value
+        if isinstance(existing, (Component.Input, Component.Output, Component.Parameter, Component.State)):
+            if isinstance(existing, Component.State) and name not in self.__dict__:
+                # Constructors may assign a State before calling super().__init__().
+                existing = copy.copy(existing)
+                object.__setattr__(self, name, existing)
+            existing.v = value.v if isinstance(value, (Component.Input, Component.Output, Component.Parameter, Component.State)) else value
         else:
             object.__setattr__(self, name, value)
 
