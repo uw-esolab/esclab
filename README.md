@@ -107,11 +107,21 @@ attributes: changes to outputs in these hooks do not rewrite history or plots.
 
 Explicit simulation checkpoints support `saved = model.checkpoint()` and
 `model.restore(saved)` before finalization. Set `auto_postsim_calcs=False` for
-rewindable runs. Restoration currently supports models without plots and
-deferred plots (`show_live=False`) that have not been displayed. Built plot
-widgets are rejected until redraw support is available. The
-[time rewind contract](docs/time_rewind_contract.md) defines the behavior, and the
-[implementation progress](docs/time_rewind_progress.md) tracks the remaining work.
+rewindable runs. Restoration discards subsequent historian and plot records and
+immediately refreshes existing live or deferred plot widgets. Unbuilt deferred
+plots (`show_live=False`) remain deferred until displayed. The
+[rewind guide](docs/time_rewind.md) explains component migration and save-point
+use. The [heating exercise](src/esclab/models/sample_rewind.py) demonstrates
+retrying from a known state while copying the discarded trial's results:
+
+```powershell
+python -X utf8 -m esclab.models.sample_rewind --no-plots
+```
+
+Omit `--no-plots` to display the accepted run, or use `--live` to watch the rewind.
+The [checkpoint contract](docs/time_rewind_contract.md) defines the exact behavior;
+the [implementation record](docs/time_rewind_progress.md) lists completed work
+and regression checks.
 
 * `template_model.py` provides a template for building new system models
 * `template_component.py` provides a template for a component library

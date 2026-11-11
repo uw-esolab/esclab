@@ -818,13 +818,17 @@ class OnlinePlotter:
         self._step_timesteps = _grow(self._step_timesteps)
         self._capacity = new_cap
 
-    def truncate(self, length, current_step, timestep):
-        """Retain a saved buffer prefix and immediately redraw existing widgets."""
+    def truncate(self, length, current_step, timestep, *, redraw=True):
+        """Retain a saved prefix; Model can defer redraw until its restore commits."""
         if not isinstance(length, (int, np.integer)) or not 0 <= length <= self._fill_idx:
             raise ValueError('Cannot truncate: retained plot prefix is unavailable.')
         self._fill_idx = length
         self.current_step = current_step
         self._timestep = timestep
+        if redraw:
+            self._refresh_after_restore()
+
+    def _refresh_after_restore(self):
         if hasattr(self, 'win'):
             self._tooltip_last_idx = -1
             self._tip_label.hide()

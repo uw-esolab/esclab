@@ -1,11 +1,12 @@
 # Explicit simulation checkpoints
 
 Status: `Component.State`, `Component.get_states()`, `Model.checkpoint()`, and
-`Model.restore()` are implemented, including historian and deferred-buffer
-truncation. Restoration with built plot widgets remains unavailable until the
-plot redraw stage described below.
-See [implementation progress](time_rewind_progress.md) for remaining tasks and
-handoff notes.
+`Model.restore()` are implemented, including historian/plot truncation and
+live/deferred plot redraw.
+See [implementation progress](time_rewind_progress.md) for the completed tasks
+and verification record.
+The lifecycle audit and representative example are complete. See the
+[rewind guide](time_rewind.md) for usage and component migration.
 
 ## Scope and compatibility
 
@@ -41,6 +42,10 @@ The APIs are `saved = model.checkpoint()` and `model.restore(saved)`.
   Calls from `presim_setup()`, `calculate()`, `postsim_calcs()`, or a UI callback
   while a simulation operation is active are rejected. Concurrent operations
   on the same model are unsupported.
+- Component hooks and UI callbacks also cannot re-enter `initialize()`, `step()`,
+  or `finalize()`. The engine permits its own lazy initialization and automatic
+  finalization within a step; finalization starts only after that step completes
+  calculation, logging, clock advancement, and progress reporting.
 - Capture and restoration require `_finalization_state == "pending"`.
   Successful, running, and failed finalization all close the rewindable period.
   Restoration never resets finalization or attempts to undo its hooks.
@@ -53,7 +58,7 @@ The APIs are `saved = model.checkpoint()` and `model.restore(saved)`.
   not started. Restore removes any partially appended history and plot records.
   There is no automatic rollback or guarantee for untracked side effects.
 
-A workflow for models without built plot widgets:
+A rewindable simulation workflow:
 
 ```python
 model.settings.auto_postsim_calcs = False
@@ -205,15 +210,15 @@ before truncating history or invalidating handles. Rejected restoration leaves
 values, histories, and checkpoint validity unchanged. This is a guarantee for
 validation/preparation failures, not a general transaction over arbitrary
 external effects or GUI rendering exceptions.
+Core values, historian records, every plot cursor, and checkpoint validity are
+committed before redraw and UI processing. A rendering/UI exception propagates
+with that core restoration complete and the selected checkpoint still reusable.
 
 ## Historian and plotting behavior
 
-Current implementation: restoration truncates deferred plot buffers but rejects
-plotters with built widgets, including live plots and deferred plots that have
-already been displayed. This rejection happens before copying or changing live
-values, history, or checkpoint validity. Configure plots with `show_live=False`
-and display them after the final accepted run. Immediate redraw and empty-plot
-clearing described below belong to the next implementation stage.
+Restoration truncates all plot buffers and immediately redraws existing widgets,
+including already-displayed deferred plots. Unbuilt deferred plots stay unbuilt.
+Displaying a deferred plot again reuses its existing widgets and array artists.
 
 Keep each historian list in place and delete its discarded tail. This preserves
 references held by simulation-statistics plotters and callers. The current

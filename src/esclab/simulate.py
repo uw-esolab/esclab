@@ -39,12 +39,16 @@ def _track_model_operation(method):
     @wraps(method)
     def tracked(self, *args, **kwargs):
         previous = self._active_operation
-        if previous in ('checkpoint', 'restore'):
+        nested_setup = previous == 'step' and method.__name__ == 'initialize' and not self.is_initialized
+        nested_finish = previous == 'step' and method.__name__ == 'finalize' and self._checkpoint_boundary
+        if previous is not None and not (nested_setup or nested_finish):
             raise RuntimeError(f"Cannot {method.__name__} during {previous}.")
         tracks_boundary = method.__name__ == 'step' or (
             method.__name__ == 'initialize' and not self.is_initialized
         )
         self._active_operation = method.__name__
+        if tracks_boundary:
+            self._checkpoint_boundary = False
         completed = False
         try:
             result = method(self, *args, **kwargs)
@@ -52,7 +56,7 @@ def _track_model_operation(method):
             return result
         finally:
             if tracks_boundary:
-                self._checkpoint_boundary = completed
+                self._checkpoint_boundary = completed and previous is None
             self._active_operation = previous
     return tracked
 
@@ -1755,12 +1759,14 @@ class Model:
             for _, history, length in saved._layout['series']:
                 del history[length:]
             for plotter, length, counter, timestep in saved._layout['plotters']:
-                plotter.truncate(length, counter, timestep)
+                plotter.truncate(length, counter, timestep, redraw=False)
 
             self._checkpoints.difference_update(later)
             self._last_progress_step = -1
             self._last_progress_wall_clock = 0.0
             self._checkpoint_boundary = True
+            for plotter, _, _, _ in saved._layout['plotters']:
+                plotter._refresh_after_restore()
             if saved._layout['plotters']:
                 OnlinePlotter.process_ui_events(force=True)
         finally:
@@ -1962,6 +1968,8 @@ class Model:
             self._last_progress_wall_clock = now_clock
 
         if self.settings.auto_postsim_calcs and self.time >= self.settings.stop_time:
+            # Only a completed step may enter finalization through the operation guard.
+            self._checkpoint_boundary = True
             self.finalize()
 
         return 

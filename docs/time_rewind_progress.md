@@ -10,9 +10,9 @@ task, run its relevant checks, and update this file before starting another.
 - [x] 2. Add `Component.State` and automatic discovery.
 - [x] 3. Implement checkpoint capture.
 - [x] 4. Implement restoration and historian truncation.
-- [ ] 5. Add plotter rewind support.
-- [ ] 6. Integrate lifecycle safeguards.
-- [ ] 7. Add a representative example, documentation, and regression checks.
+- [x] 5. Add plotter rewind support.
+- [x] 6. Integrate lifecycle safeguards.
+- [x] 7. Add a representative example, documentation, and regression checks.
 
 ## Completed: task 1
 
@@ -109,10 +109,9 @@ task, run its relevant checks, and update this file before starting another.
 - Extended copy-hook operation guards to restoration. Failed steps can restore
   a valid earlier checkpoint, including partially appended histories; successful
   restoration re-establishes `_checkpoint_boundary`. Finalization stays terminal.
-- Interim plotting policy: unbuilt deferred buffers can rewind. Any plotter
-  with built widgets causes restore to reject before mutation, including a
-  deferred plotter already displayed. Task 5 will remove that restriction by
-  implementing immediate redraw. No plot rendering code was changed here.
+- At the end of task 4, unbuilt deferred buffers could rewind, while built
+  widgets caused restore to reject before mutation. Task 5 replaces that interim
+  restriction with immediate redraw. No plot rendering code changed in task 4.
 - Added 42 cases in `tests/test_checkpoint_restore.py`: scalar/vector stateful
   and coupled-solver continuation, changed numerical settings, independent
   repeated retries, settings cleanup, lineage, invalid handles/layouts, failed
@@ -123,30 +122,78 @@ task, run its relevant checks, and update this file before starting another.
   README, and contract status without changing the snapshot contents or naming
   policy. No model/component migration or final lifecycle audit was performed.
 
-## Next: task 5
+## Completed: task 5
 
-Implement plotter rewind and redraw in `src/esclab/plotting/online_plotter.py`:
+- Added `OnlinePlotter.truncate(length, current_step, timestep)` in
+  `src/esclab/plotting/online_plotter.py`. It validates the retained prefix,
+  restores positions without reallocating buffers or changing signal shapes,
+  clears tooltip state, and refreshes existing widgets immediately.
+- `Model.restore()` now delegates plot restoration to this method. Removed the
+  built-widget rejection and processes UI events after the restored data and
+  bookkeeping are committed, with the existing restore operation guard active.
+- Reused the normal rendering path for empty histories: scalar curves, array
+  means/members, and envelope bounds clear; fills become empty; convergence and
+  iteration bars are removed. Empty array slices skip percentile reduction.
+- Live and displayed-deferred plots redraw independently of update_every.
+  Follow moves back to retained data; manual ranges and hidden traces remain
+  unchanged. Tooltip labels, hover indices, and markers reset on truncation.
+- Unbuilt deferred plots truncate without creating widgets. `_finalize()` now
+  builds widgets only once, preserving cached artists when displaying again.
+- Added 36 cases in `tests/test_plotter_rewind.py`: all array modes on either
+  axis, scalar companion curves, live/deferred rendering, empty/nonempty
+  prefixes, continued logging, repeated restore, follow/manual views, tooltip
+  reset, per-plotter units and variable-width status bars, PNG export, invalid
+  truncation, and guarded UI callbacks. Updated the two temporary built-widget
+  rejection cases in the task 4 tests to verify successful widget reuse instead.
+- Updated README and contract to remove the interim plotting restriction.
+  Snapshot fields and the simulation calculation loop are unchanged; the final
+  lifecycle audit and representative example remain separate tasks.
 
-1. Add one explicit plotter truncation/restoration operation using saved cursor,
-   counter, and fallback timestep. Preserve allocated buffers and existing
-   scalar/vector signal shapes; do not reconstruct history from timestamps.
-2. Use that operation from `Model.restore()` in place of direct cursor updates,
-   and remove the preflight rejection of built widgets. Retain the prefix and
-   layout validations before live mutation.
-3. Refresh existing curves, array members, percentile bounds/fills, convergence
-   and iteration bars, and follow ranges immediately regardless of update_every.
-   Preserve manual view preferences and reset tooltip caches/markers.
-4. Explicitly clear every artist when restoring to zero records. Existing
-   refresh/render methods currently return early for empty histories, leaving
-   graphics visible. Unbuilt deferred plots must truncate without creating Qt
-   widgets; already-displayed deferred plots need the same redraw as live ones.
-5. Replace the temporary built-widget rejection tests with functional live and
-   displayed-deferred rewind tests. Cover scalar/array modes, empty histories,
-   per-plotter time units, variable timestep widths, multiple restores, exports,
-   and continued logging after truncation. Preserve the task 4 round-trip tests.
-6. Update README/contract to remove the interim restriction and update this
-   handoff. Leave the final lifecycle audit and representative example for
-   tasks 6 and 7.
+## Completed: task 6
+
+- Audited setup, stepping, finalization, capture/restore, callbacks, boundary
+  flags, and preflight failures against the contract and existing regressions.
+- Closed operation reentry from setup/calculation/finalization/UI callbacks.
+  The existing boundary flag now distinguishes legitimate lazy initialization
+  and end-of-step automatic finalization from callback reentry. No additional
+  transaction or model-state mechanism was introduced.
+- Separated logical plot truncation from drawing during model restore.
+  `truncate(..., redraw=False)` stages positions; all core data, plot cursors,
+  progress bookkeeping, and handle invalidation commit before redraw or UI
+  processing. The public truncation default still redraws immediately.
+- Drawing/UI errors therefore leave a coherent, completed core restoration;
+  they propagate, release the active-operation guard, and do not revive discarded
+  descendants. This clarifies the existing GUI exception boundary without
+  promising rollback of external effects.
+- Added 20 audit cases in `tests/test_checkpoint_lifecycle.py`: retry/stop-time
+  changes followed by automatic/manual finalization at normal/limited iteration
+  counts; failed finalization after retry; callback reentry at every relevant
+  phase; redraw/UI failures; and lazy forward-only behavior without States.
+- Existing initialization-failure, preparation-failure, state-copying, history,
+  random replay, and plot coverage was retained rather than duplicated.
+
+## Completed: task 7
+
+- Added `src/esclab/models/sample_rewind.py`: a thermal component declares its
+  temperature as State, saves at 60 seconds, copies a high-power trial, restores,
+  and retains a lower-power retry through 180 seconds. Finalization happens only
+  after acceptance. It supports headless, deferred, and live display modes.
+- Added `docs/time_rewind.md` covering migration, workflow, baseline conditions,
+  copying discarded results, random-generator ownership, save-point lifetime,
+  fixed layout, failures, finalization, and plotting behavior. Linked the guide
+  and runnable example from README; clarified the final contract.
+- Added three example regression cases in `tests/test_sample_rewind.py` for
+  headless, deferred, and live execution. They check the accepted temperatures
+  against the closed-form discrete response, preserve the copied trial, and
+  verify the single retained timeline and plotted heater input.
+- Existing libraries/models were not broadly migrated. Model authors still opt
+  into rewind by declaring persistent memory as State. Predictor-corrector,
+  arbitrary-time rewind, and serialization remain outside scope.
+
+## Completion status
+
+All seven tasks are complete. The three baseline test mismatches below remain
+outside this feature's scope and were not modified.
 
 The two baseline array-example plot-mode assertion failures below are unrelated
 to State; preserve the current sample configuration unless separately asked
@@ -230,3 +277,20 @@ mismatch; details and verification are recorded below.
   capture/restore/State/finalization cases before the last initial-buffer case
   was added. `git diff --check`, new-file whitespace, local Markdown links, and
   checklist consistency checked. Built-widget redraw is explicitly unimplemented.
+- Task 5: final full-suite command above passed 390 tests, with the same 3
+  baseline failures deselected, and Python process exit 0. Includes all 36 new
+  plotting cases and the updated built-widget restoration cases. PNG export
+  used a temporary test artifact. `git diff --check`, new-file whitespace, local
+  Markdown links, and checklist consistency checked.
+- Tasks 6/7: full suite passed 413 tests, with the same 3 baseline failures
+  deselected and process exit 0. This includes 20 lifecycle and 3 example cases.
+  The focused 109-case suite also passed with exit 0 on a diagnostic rerun. An
+  initial focused run completed all assertions but had a Windows Qt shutdown
+  access violation; it did not reproduce in that rerun or the full suite.
+- Verified `python -X utf8 -m esclab.models.sample_rewind --no-plots` with exit
+  0: copied trial 56.77 degC, accepted retry 29.19 degC. UTF-8 mode is documented
+  because existing engine progress symbols fail under redirected cp1252 output.
+  An earlier approval-review usage-limit failure was resolved by retrying the
+  same approved execution path after the user resumed the task.
+- Final source review, `git diff --check`, new-file whitespace, local Markdown
+  links, and seven-task checklist consistency checked.
