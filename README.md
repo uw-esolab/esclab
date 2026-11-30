@@ -72,6 +72,10 @@ To create a new model, prepare one or more component files that contain instance
 
 Templates and examples for *Components* and *Models* are provided in their respective folders. 
 
+Set `model.settings.quiet = True` before stepping to hide the terminal progress
+bar and component call order. The default is `False`. Warnings and solver
+diagnostics still appear when quiet mode is enabled.
+
 The stepping loop stays in the model script. When `model.step()` advances time to
 or beyond `model.settings.stop_time`, it automatically calls `model.finalize()`.
 This calls each component's `postsim_calcs()` once, in component execution order,

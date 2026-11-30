@@ -634,6 +634,7 @@ class Model:
         # each iteration, for values updated from connections. Lower learn rates can help with convergence of 
         # difficult problems, at the cost of more iterations.
         progress_update = 200  # [msec] Minimum clock time between terminal progress updates, in milliseconds
+        quiet = False  # Hide terminal progress and component call order; keep warnings and diagnostics.
         network_solver_debug = False  # Print every coupled solve, including labeled A, b, and x.
         network_solver_condition_warning = 1.e12  # Warning threshold when diagnostics are computed.
         global_plotter_args = {}  # Defaults for new data plotters; excludes y1 and y2.
@@ -1440,8 +1441,9 @@ class Model:
         # store the order
         self._components = ordered  
         # Print out the execution order
-        compstr = " → ".join([component.name for component in self._components])
-        print("⏣ Component call order | " + compstr)
+        if not self.settings.quiet:
+            compstr = " → ".join([component.name for component in self._components])
+            print("⏣ Component call order | " + compstr)
             
     @_track_model_operation
     def initialize(self):
@@ -1952,6 +1954,7 @@ class Model:
         progress_step = self._step_count
         now_clock = time.time()
         should_print = (
+            not self.settings.quiet and
             progress_step != self._last_progress_step and
             ((now_clock - self._last_progress_wall_clock) >= self.settings.progress_update / 1000.0 or percent >= 100.0)
         )
