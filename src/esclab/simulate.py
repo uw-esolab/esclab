@@ -635,6 +635,7 @@ class Model:
         # difficult problems, at the cost of more iterations.
         progress_update = 200  # [msec] Minimum clock time between terminal progress updates, in milliseconds
         quiet = False  # Hide terminal progress and component call order; keep warnings and diagnostics.
+        print_messages = True  # Print component call order and missing network equation notices.
         network_solver_debug = False  # Print every coupled solve, including labeled A, b, and x.
         network_solver_condition_warning = 1.e12  # Warning threshold when diagnostics are computed.
         global_plotter_args = {}  # Defaults for new data plotters; excludes y1 and y2.
@@ -1441,7 +1442,7 @@ class Model:
         # store the order
         self._components = ordered  
         # Print out the execution order
-        if not self.settings.quiet:
+        if self.settings.print_messages and not self.settings.quiet:
             compstr = " → ".join([component.name for component in self._components])
             print("⏣ Component call order | " + compstr)
             
@@ -1864,9 +1865,8 @@ class Model:
                     equations_added_any = plan_has_equations or equations_added_any
 
                 if coupled_count > 0 and not equations_added_any and not self._network_solver_warned:
-                    print("Network solver: coupled networks detected but no equations were added. "
-                        "Mark connections with solve_group and contribute equations inside calculate() "
-                        "using 'if self.coupled_eqs is not None:' to enable solving.")
+                    if self.settings.print_messages:
+                        print("Network solver: no coupled equations supplied.")
                     self._network_solver_warned = True
 
             if network_updated:

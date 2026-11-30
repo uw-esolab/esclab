@@ -76,6 +76,10 @@ Set `model.settings.quiet = True` before stepping to hide the terminal progress
 bar and component call order. The default is `False`. Warnings and solver
 diagnostics still appear when quiet mode is enabled.
 
+Set `model.settings.print_messages = False` to suppress component call order and
+missing network equation notices while keeping the progress bar. The default is
+`True`. This setting leaves warnings and solver diagnostics enabled.
+
 The stepping loop stays in the model script. When `model.step()` advances time to
 or beyond `model.settings.stop_time`, it automatically calls `model.finalize()`.
 This calls each component's `postsim_calcs()` once, in component execution order,
