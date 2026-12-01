@@ -33,6 +33,7 @@ def test_unit_profiler_dataframe(monkeypatch):
 
     clock = count(step=1000)
     monkeypatch.setattr('esclab.simulate.time.perf_counter_ns', lambda: next(clock))
+    monkeypatch.setattr('esclab.simulate.OnlinePlotter.process_ui_events', lambda: None)
     baseline = build(False)
     baseline.step()
     baseline.finalize()
@@ -52,7 +53,8 @@ def test_unit_profiler_dataframe(monkeypatch):
     model.finalize()  # Successful finalization must not dispatch hooks again.
     pd.testing.assert_frame_equal(model.profiler_results, results)
     assert model.historian == baseline.historian
-    assert set(results.unit) == {model.a.name, model.b.name}
+    components = results[results.category == 'component']
+    assert set(components.unit) == {model.a.name, model.b.name}
     expected = {
         ('presim_setup', 'not_applicable'): 1,
         ('calculate', 'first_iteration'): 2,
@@ -62,12 +64,43 @@ def test_unit_profiler_dataframe(monkeypatch):
         ('coupled_equations', 'subsequent_iterations'): 2 * (iterations - 1),
         ('postsim_calcs', 'not_applicable'): 1,
     }
-    for _, group in results.groupby('unit'):
+    for _, group in components.groupby('unit'):
         counts = group.set_index(['phase', 'stage']).calls.to_dict()
         assert counts == expected
     assert results.total_s.sum() == pytest.approx(results.calls.sum() * 1e-6)
     assert results.mean_us.tolist() == [1.] * len(results)
     assert results.percent_unit_time.sum() == pytest.approx(100.)
+    assert results.percent_profiled_time.sum() == pytest.approx(100.)
+    gui = results[results.category == 'gui'].iloc[0]
+    assert gui.calls == 2
+    assert pd.isna(gui.percent_unit_time)
     assert snapshot.calls.sum() < results.calls.sum()
     results.loc[:, 'calls'] = 0
     assert model.profiler_results.calls.sum() > 0
+
+    class Plotter:
+        _tab_title = 'Temperatures'
+        y1label = ''
+
+        def preallocate(self, **kwargs):
+            pass
+
+        def log_step(self, *args, **kwargs):
+            self.logged = (args, kwargs)
+
+    display = build(True)
+    plotter = Plotter()
+    stats = Plotter()
+    stats._tab_title = 'Simulation stats'
+    display._plotters.extend([plotter, stats])
+    display.step()
+    plotters = display.profiler_results.query('category == "plotter"')
+    assert plotters.unit.tolist() == ['plotter', 'plotter']
+    assert plotters.component_type.tolist() == ['Temperatures', 'Simulation stats']
+    assert plotters.groupby('unit').calls.sum().to_dict() == {'plotter': 2}
+    plotting = plotters.iloc[0]
+    assert plotting.phase == 'log_step'
+    assert plotting.calls == 1
+    assert plotting.mean_us == 1.
+    assert pd.isna(plotting.percent_unit_time)
+    assert plotter.logged[1] == dict(timestep=display.settings.timestep)

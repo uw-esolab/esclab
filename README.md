@@ -241,6 +241,21 @@ that hook's time rather than counted separately. Counters accumulate actual
 work across checkpoint restores. Enabling profiling later measures future
 dispatches only. With profiling disabled throughout, the table is empty.
 
+The same setting also measures each plotter's `log_step()` updates and shared
+`process_ui_events()` calls. The `category` column distinguishes `component`,
+`plotter`, and `gui`. Each plotter row uses `unit="plotter"` and its tab title
+as `component_type`, so grouping by `unit` combines all plotters. `percent_unit_time`
+keeps its component-only meaning and is NaN for display rows.
+`percent_profiled_time` reports each row's share across all measured categories.
+GUI time includes painting and other window events, and is shared across tabs.
+Counts represent dispatches, including calls that skip work due to update
+intervals. Plotter updates include data buffering, even for deferred plots;
+these measurements do not include the later interactive plot event loop.
+
+```python
+model.profiler_results.groupby(['category', 'unit'])[['calls', 'total_s']].sum()
+```
+
 Set `model.settings.global_plotter_args` to supply defaults for all new data
 plotters, including simulation-statistics plotters. Any plotter keyword option
 except `y1` and `y2` is allowed. Explicit per-plotter values override these

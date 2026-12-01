@@ -671,6 +671,7 @@ class Model:
         # Internal bookkeeping for components 
         self._components = []
         self._unit_profile = {}  # Instance identities -> component and fixed-size counters.
+        self._display_profile = {}  # Plotter updates and shared GUI event processing.
         # Internal flag to track whether stepping has begun
         self._has_started_stepping = False
         self._finalization_state = "pending"  # pending, running, completed, or failed
@@ -715,7 +716,9 @@ class Model:
         inside each hook, excluding connection updates, logging, and shared solves.
         final_pass also runs when the iteration limit is reached. Counters track
         actual work and are not rolled back by checkpoint restore. Direct calls
-        outside Model dispatch are not separately counted.
+        outside Model dispatch are not separately counted. Plotter log_step and
+        GUI event-processing dispatches are separate categories. percent_unit_time
+        applies only to components; percent_profiled_time includes all categories.
         """
         import pandas as pd
 
@@ -727,10 +730,44 @@ class Model:
                 rows.append((component.name, type(component).__name__, phase, stage,
                              calls, elapsed_ns / 1e9,
                              elapsed_ns / calls / 1e3 if calls else 0.0,
-                             100.0 * elapsed_ns / total_ns if total_ns else 0.0))
-        return pd.DataFrame(rows, columns=(
+                             100.0 * elapsed_ns / total_ns if total_ns else 0.0,
+                             'component'))
+        for (category, _), (name, type_name, counter) in self._display_profile.items():
+            calls, elapsed_ns = counter
+            rows.append((name, type_name,
+                         'log_step' if category == 'plotter' else 'process_ui_events',
+                         'not_applicable', calls, elapsed_ns / 1e9,
+                         elapsed_ns / calls / 1e3 if calls else 0.0,
+                         float('nan'), category))
+        frame = pd.DataFrame(rows, columns=(
             'unit', 'component_type', 'phase', 'stage', 'calls', 'total_s',
-            'mean_us', 'percent_unit_time'))
+            'mean_us', 'percent_unit_time', 'category'))
+        total_s = frame.total_s.sum()
+        frame['percent_profiled_time'] = frame.total_s * (100.0 / total_s) if total_s else 0.0
+        return frame
+
+    def _profile_display_call(self, key, method, *args, **kwargs):
+        record = self._display_profile.get(key)
+        if record is None:
+            if key[0] == 'plotter':
+                plotter = method.__self__
+                title = plotter._tab_title or plotter.y1label or 'Plot'
+                if hasattr(plotter, 'win'):
+                    index = OnlinePlotter.tab_widget.indexOf(plotter.win)
+                    title = OnlinePlotter.tab_widget.tabText(index) or title
+                name, type_name = 'plotter', title
+            else:
+                name, type_name = 'GUI event processing', 'OnlinePlotter'
+            record = (name, type_name, [0, 0])
+            self._display_profile[key] = record
+        counter = record[2]
+        start = time.perf_counter_ns()
+        try:
+            return method(*args, **kwargs)
+        finally:
+            elapsed = time.perf_counter_ns() - start
+            counter[0] += 1
+            counter[1] += elapsed
 
     _PLOTTER_DEFAULT_ARGS = {
         'y1lim': None,
@@ -2029,11 +2066,19 @@ class Model:
         
         # Plotters
         iter_fraction = (self.iteration + 1) / self.settings.max_iterations
-        for plotter in self._plotters:
-            plotter.log_step(self.time, conv_fraction, iter_fraction, timestep=timestep)
+        for index, plotter in enumerate(self._plotters):
+            if profile_units:
+                self._profile_display_call(
+                    ('plotter', index), plotter.log_step,
+                    self.time, conv_fraction, iter_fraction, timestep=timestep)
+            else:
+                plotter.log_step(self.time, conv_fraction, iter_fraction, timestep=timestep)
 
         # Keep Qt tabs responsive without letting GUI activity dominate step time.
-        OnlinePlotter.process_ui_events()
+        if profile_units:
+            self._profile_display_call(('gui', 0), OnlinePlotter.process_ui_events)
+        else:
+            OnlinePlotter.process_ui_events()
 
         self.time += timestep
         self.is_first_step = False

@@ -41,6 +41,7 @@ model.settings.start_time = 0
 model.time = model.settings.start_time
 model.settings.timestep = 3600
 model.settings.profile_units = True
+# model.settings.global_plotter_args = dict(show_live=False)
 
 model.initialize()
 
@@ -107,6 +108,6 @@ while model.time < model.settings.stop_time:
 # Print profiler summary
 if model.settings.profile_units:
     print('\nProfiler summary by unit:')
-    print(model.profiler_results.groupby('unit').percent_unit_time.sum())
+    print(model.profiler_results.groupby('unit').percent_profiled_time.sum())   
 
 model.wait_for_plots()
