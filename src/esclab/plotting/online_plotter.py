@@ -12,15 +12,64 @@ class _AxisLockedViewBox(qtg.ViewBox):
     Ctrl+scroll  -> x-axis only
     Shift+scroll -> y-axis only
     plain scroll -> both axes (default)
+    Hovering an axis takes precedence over modifiers (including pinch Ctrl).
     """
 
     def wheelEvent(self, ev, axis=None):
-        mods = ev.modifiers()
-        if mods & QtCore.Qt.ControlModifier:
-            axis = 0
-        elif mods & QtCore.Qt.ShiftModifier:
-            axis = 1
+        axis = self.zoom_axis(ev.modifiers(), axis)
         super().wheelEvent(ev, axis=axis)
+
+    @staticmethod
+    def zoom_axis(mods, axis=None):
+        if axis is not None:
+            return axis
+        if mods & QtCore.Qt.ControlModifier:
+            return 0
+        elif mods & QtCore.Qt.ShiftModifier:
+            return 1
+        return None
+
+
+class _PlotterGestureEventFilter(QtCore.QObject):
+    """Route native trackpad pinch zoom to the plot or hovered axis."""
+
+    def __init__(self, plotter):
+        super().__init__(plotter.win)
+        self.plotter = plotter
+
+    def eventFilter(self, obj, event):
+        if (event.type() != QtCore.QEvent.NativeGesture
+                or event.gestureType() != QtCore.Qt.ZoomNativeGesture):
+            return super().eventFilter(obj, event)
+
+        plotter = self.plotter
+        pos = plotter.win.mapToScene(event.pos())
+        view = None
+        axis = None
+        for name in ('bottom', 'left', 'right', 'top'):
+            item = plotter.ax1.getAxis(name)
+            # AxisItem.boundingRect also covers grid lines inside the plot.
+            if item.isVisible() and item.rect().contains(item.mapFromScene(pos)):
+                view = item.linkedView()
+                axis = 0 if name in ('bottom', 'top') else 1
+                break
+        if view is None and plotter.ax1.vb.sceneBoundingRect().contains(pos):
+            view = plotter.ax1.vb
+        if view is None:
+            return super().eventFilter(obj, event)
+
+        axis = view.zoom_axis(event.modifiers(), axis)
+        mask = [enabled and (axis is None or axis == i)
+                for i, enabled in enumerate(view.mouseEnabled())]
+        magnification = 1.0 + event.value()
+        if not any(mask) or not np.isfinite(magnification) or magnification <= 0:
+            return super().eventFilter(obj, event)
+        # Magnifying the image shrinks the visible data range.
+        scales = [1.0 / magnification if enabled else None for enabled in mask]
+        view.scaleBy(scales, center=view.mapSceneToView(pos))
+        view.sigRangeChangedManually.emit(mask)
+        event.accept()
+        return True
 
 
 class _PlotterKeyEventFilter(QtCore.QObject):
@@ -600,6 +649,8 @@ class OnlinePlotter:
         self.app = OnlinePlotter.app
 
         self.win = qtg.GraphicsLayoutWidget()
+        self._gesture_event_filter = _PlotterGestureEventFilter(self)
+        self.win.viewport().installEventFilter(self._gesture_event_filter)
         if self.bg_color is not None:
             self.win.setBackground(self.bg_color)
         OnlinePlotter.n_plotters += 1
