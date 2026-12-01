@@ -496,6 +496,8 @@ class OnlinePlotter:
         self._initial_font_size = font_size
         self._font_size_baseline = OnlinePlotter.font_size_pt
         self.font_color = self._color(font_color)
+        self._axis_colors = {name: QtGui.QColor(self.font_color)
+                             for name in ('left', 'right')}
         self.bg_color = None if bg_color is None else self._color(bg_color)
         nseries = len(y1) + (len(y2) if y2 is not None else 0)
         configs = array_config if isinstance(array_config, list) else [array_config] * nseries
@@ -695,6 +697,8 @@ class OnlinePlotter:
             self.ax1.showAxis("right")
             self.ax1.scene().addItem(self.ax2)
             self.ax1.getAxis("right").linkToView(self.ax2)
+            self.ax1.getAxis("right").setGrid(
+                0.3 if self.grid and self.grid_horizontal else False)
             self.ax2.setXLink(self.ax1)
             self.ax1.getAxis("right").setLabel(self.y2label, color="#c0c0c0")
             self.legend_y2 = _ToggleLegend(offset=(-10, 10))
@@ -718,6 +722,7 @@ class OnlinePlotter:
                 self.y2_lines.append(line)
                 c += 1
 
+        self._add_axis_color_buttons()
         self.win.nextRow()
         self.ax_conv = self.win.addPlot()
         self.ax_conv.setMaximumHeight(18)
@@ -754,6 +759,43 @@ class OnlinePlotter:
             self._build_widgets()
         self.__refresh_plot()
 
+    def _add_axis_color_buttons(self):
+        self._axis_color_buttons = {}
+        for name, column, label in (('left', 0, 'y1'), ('right', 2, 'y2')):
+            if name == 'right' and self.y2_items is None:
+                continue
+            corner = qtg.GraphicsWidget()
+            corner.setMinimumSize(18, 18)
+            corner.setMaximumSize(18, 18)
+            button = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
+                                    width=18, parentItem=corner)
+            button.setCursor(QtCore.Qt.PointingHandCursor)
+            button.setToolTip(f'Change {label} axis and grid color')
+            button.clicked.connect(lambda item, axis=name: self._choose_axis_color(axis))
+            # The corner above each y axis leaves the tick labels unobstructed.
+            self.ax1.layout.addItem(corner, 1, column,
+                                    alignment=QtCore.Qt.AlignCenter)
+            self._axis_color_buttons[name] = button
+
+    def _choose_axis_color(self, name):
+        color = QtWidgets.QColorDialog.getColor(
+            self._axis_colors[name], OnlinePlotter.main_window,
+            f'Choose {"y1" if name == "left" else "y2"} axis color')
+        if color.isValid():
+            self._axis_colors[name] = QtGui.QColor(color)
+            self.apply_font_size()
+
+    def _update_axis_color_buttons(self):
+        for name, button in self._axis_color_buttons.items():
+            swatch = QtGui.QPixmap(18, 18)
+            swatch.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(swatch)
+            painter.setPen(QtGui.QColor('#808080'))
+            painter.setBrush(self._axis_colors[name])
+            painter.drawRect(4, 4, 9, 9)
+            painter.end()
+            button.setPixmap(swatch)
+
     @classmethod
     def adjust_font_size(cls, delta):
         new_font_size = max(cls.min_font_size_pt, min(cls.max_font_size_pt, cls.font_size_pt + delta))
@@ -786,15 +828,18 @@ class OnlinePlotter:
 
         for name in ('left', 'bottom', 'right', 'top'):
             axis = self.ax1.getAxis(name)
-            axis.setTextPen(self.font_color)
-            axis.setPen(self.font_color)
+            color = self._axis_colors.get(name, self.font_color)
+            axis.setTextPen(color)
+            axis.setPen(color)
 
         left_axis = self.ax1.getAxis("left")
         bottom_axis = self.ax1.getAxis("bottom")
         left_axis.setStyle(tickFont=tick_font)
         bottom_axis.setStyle(tickFont=tick_font)
 
-        self.ax1.setLabel("left", self.y1label, color=label_color, **label_style)
+        self.ax1.setLabel("left", self.y1label,
+                          color=self._axis_colors['left'].name(QtGui.QColor.HexArgb),
+                          **label_style)
         self.ax1.setLabel("bottom", f"Time ({self.time_units})", color=label_color, **label_style)
 
         if self.legend_y1 is not None:
@@ -808,11 +853,14 @@ class OnlinePlotter:
         if self.y2_items is not None:
             right_axis = self.ax1.getAxis("right")
             right_axis.setStyle(tickFont=tick_font)
-            right_axis.setLabel(self.y2label, color=label_color, **label_style)
+            right_axis.setLabel(self.y2label,
+                                color=self._axis_colors['right'].name(QtGui.QColor.HexArgb),
+                                **label_style)
 
             if self.legend_y2 is not None:
                 for _, label_item in self.legend_y2.items:
                     label_item.setText(label_item.text, size=f"{size}pt", color=self.font_color)
+        self._update_axis_color_buttons()
 
     @staticmethod
     def _fraction_to_brush(f):

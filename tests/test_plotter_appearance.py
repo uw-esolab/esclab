@@ -1,5 +1,5 @@
 import pytest
-from pyqtgraph.Qt import QtCore, QtGui
+from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from esclab.plotting import OnlinePlotter
 from esclab.simulate import Model
@@ -164,6 +164,7 @@ def test_grid_visibility(live, grid, horizontal, vertical):
             plotter._finalize()
         assert bool(plotter.ax1.getAxis('bottom').grid) == (grid and vertical)
         assert bool(plotter.ax1.getAxis('left').grid) == (grid and horizontal)
+        assert bool(plotter.ax1.getAxis('right').grid) == (grid and horizontal)
     finally:
         if hasattr(plotter, 'win'):
             OnlinePlotter.tab_widget.removeTab(OnlinePlotter.tab_widget.indexOf(plotter.win))
@@ -191,3 +192,53 @@ def test_global_grid_options_and_direct_overrides(stats):
 def test_grid_defaults_remain_enabled():
     plotter = make_plotter(show_live=False)
     assert plotter.grid is plotter.grid_horizontal is plotter.grid_vertical is True
+
+
+@pytest.mark.parametrize('live', [False, True])
+@pytest.mark.parametrize('secondary', [False, True])
+def test_axis_color_picker_preserves_independent_colors(live, secondary, monkeypatch):
+    plotter = OnlinePlotter([1.], [2.] if secondary else None,
+                            None, None, 'Primary', 'Secondary', 100, 1,
+                            show_live=live)
+    try:
+        if not live:
+            plotter._finalize()
+        names = ['left', 'right'] if secondary else ['left']
+        assert list(plotter._axis_color_buttons) == names
+        chosen = dict(zip(names, ['#e04040', '#4080e0']))
+        for name, color in chosen.items():
+            def choose(initial, parent, title, selected=color):
+                assert initial == plotter.font_color
+                assert parent is OnlinePlotter.main_window
+                return QtGui.QColor(selected)
+
+            monkeypatch.setattr(QtWidgets.QColorDialog, 'getColor', choose)
+            button = plotter._axis_color_buttons[name]
+            assert button.boundingRect().size() == QtCore.QSizeF(18, 18)
+            button.clicked.emit(button)
+
+        # Font refreshes previously reset all axes to the global font color.
+        plotter.apply_font_size()
+        for name, color in chosen.items():
+            axis = plotter.ax1.getAxis(name)
+            assert axis.pen().color().name() == color
+            assert axis.tickPen().color().name() == color
+            assert axis.textPen().color().name() == color
+            assert QtGui.QColor(axis.labelStyle['color']).name() == color
+            assert axis.grid
+            button = plotter._axis_color_buttons[name]
+            assert button.pixmap.toImage().pixelColor(9, 9).name() == color
+        assert plotter.ax1.getAxis('bottom').pen().color() == plotter.font_color
+
+        # Cancelling the dialog keeps the existing selection.
+        monkeypatch.setattr(QtWidgets.QColorDialog, 'getColor',
+                            lambda *args: QtGui.QColor())
+        button = plotter._axis_color_buttons['left']
+        button.clicked.emit(button)
+        assert plotter.ax1.getAxis('left').pen().color().name() == chosen['left']
+    finally:
+        if hasattr(plotter, 'win'):
+            OnlinePlotter.tab_widget.removeTab(OnlinePlotter.tab_widget.indexOf(plotter.win))
+            OnlinePlotter.instances.remove(plotter)
+            plotter._tip_label.close()
+            plotter.win.close()
