@@ -214,6 +214,33 @@ finishes. Hidden traces continue recording data and restore their history when
 shown again. "Fit All" scales to visible traces; if an axis has no visible finite
 values, its current Y range is preserved. Explicit Y limits remain in effect.
 
+To measure component execution time and call counts, enable unit profiling
+before initialization or the first `connect()` call:
+
+```python
+model.settings.profile_units = True  # Default: False
+# Initialize, connect components, and run the simulation as usual.
+results = model.profiler_results
+results.sort_values('total_s', ascending=False)
+results.groupby('unit')[['calls', 'total_s']].sum()
+```
+
+`profiler_results` constructs an independent pandas DataFrame snapshot on access.
+It reports `unit`, `component_type`, `phase`, `stage`, `calls`, `total_s`,
+`mean_us`, and `percent_unit_time`. Each measured unit has seven rows covering
+presim setup, ordinary calculations (first iteration, subsequent iterations,
+and final pass), coupled equation building (first and subsequent iterations),
+and postsim calculations. Unused categories have zero counts and times.
+The final pass also runs when the iteration limit is reached without convergence.
+
+Timings are inclusive wall times inside component hooks, including failed calls;
+connection updates, historian writes, plotting, and shared matrix solves are
+excluded. Percentages refer to measured component time, not total simulation
+runtime. Inherited method calls and calls made within a hook are included in
+that hook's time rather than counted separately. Counters accumulate actual
+work across checkpoint restores. Enabling profiling later measures future
+dispatches only. With profiling disabled throughout, the table is empty.
+
 Set `model.settings.global_plotter_args` to supply defaults for all new data
 plotters, including simulation-statistics plotters. Any plotter keyword option
 except `y1` and `y2` is allowed. Explicit per-plotter values override these

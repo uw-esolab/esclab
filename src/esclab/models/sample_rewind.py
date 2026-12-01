@@ -29,7 +29,7 @@ from esclab.plotting import OnlinePlotter
 from esclab.simulate import Component, Model
 
 SHOW_PLOTS = True  # False runs the example without plot windows.
-SHOW_LIVE = True  # True displays both attempts and the rewind as they happen.
+SHOW_LIVE = False  # True displays both attempts and the rewind as they happen.
 LIVE_STEP_DELAY = 0.025  # Real seconds between simulation steps in live mode.
 REWIND_PAUSE = 1.0  # Real seconds to pause before and after restoring the save point.
 

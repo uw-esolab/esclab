@@ -12,6 +12,15 @@ import os
 from esclab.plotting import OnlinePlotter, NetworkTopologyView
 
 _NOT_SET = object()
+_UNIT_PROFILE_BUCKETS = (
+    ('presim_setup', 'not_applicable'),
+    ('calculate', 'first_iteration'),
+    ('calculate', 'subsequent_iterations'),
+    ('calculate', 'final_pass'),
+    ('coupled_equations', 'first_iteration'),
+    ('coupled_equations', 'subsequent_iterations'),
+    ('postsim_calcs', 'not_applicable'),
+)
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -639,6 +648,7 @@ class Model:
         network_solver_debug = False  # Print every coupled solve, including labeled A, b, and x.
         network_solver_condition_warning = 1.e12  # Warning threshold when diagnostics are computed.
         global_plotter_args = {}  # Defaults for new data plotters; excludes y1 and y2.
+        profile_units = False  # Enable before initialization to include presim_setup.
 
         def __init__(self):
             # Copy class defaults so models do not share mutable plotter settings.
@@ -660,6 +670,7 @@ class Model:
         self._plotters = []
         # Internal bookkeeping for components 
         self._components = []
+        self._unit_profile = {}  # Instance identities -> component and fixed-size counters.
         # Internal flag to track whether stepping has begun
         self._has_started_stepping = False
         self._finalization_state = "pending"  # pending, running, completed, or failed
@@ -681,6 +692,46 @@ class Model:
         self._step_count = 0
         return
     
+    def _profile_unit_call(self, component, method, bucket):
+        record = self._unit_profile.get(id(component))
+        if record is None:
+            record = (component, [[0, 0] for _ in _UNIT_PROFILE_BUCKETS])
+            self._unit_profile[id(component)] = record
+        counter = record[1][bucket]
+        start = time.perf_counter_ns()
+        try:
+            return method()
+        finally:
+            elapsed = time.perf_counter_ns() - start
+            counter[0] += 1
+            counter[1] += elapsed
+
+    @property
+    def profiler_results(self):
+        """Return an independent DataFrame snapshot of measured unit dispatches.
+
+        Enable settings.profile_units before initialize() or connect() to include
+        setup. Calls include failed dispatches; timing is inclusive wall time
+        inside each hook, excluding connection updates, logging, and shared solves.
+        final_pass also runs when the iteration limit is reached. Counters track
+        actual work and are not rolled back by checkpoint restore. Direct calls
+        outside Model dispatch are not separately counted.
+        """
+        import pandas as pd
+
+        rows = []
+        total_ns = sum(counter[1] for _, counters in self._unit_profile.values()
+                       for counter in counters)
+        for component, counters in self._unit_profile.values():
+            for (phase, stage), (calls, elapsed_ns) in zip(_UNIT_PROFILE_BUCKETS, counters):
+                rows.append((component.name, type(component).__name__, phase, stage,
+                             calls, elapsed_ns / 1e9,
+                             elapsed_ns / calls / 1e3 if calls else 0.0,
+                             100.0 * elapsed_ns / total_ns if total_ns else 0.0))
+        return pd.DataFrame(rows, columns=(
+            'unit', 'component_type', 'phase', 'stage', 'calls', 'total_s',
+            'mean_us', 'percent_unit_time'))
+
     _PLOTTER_DEFAULT_ARGS = {
         'y1lim': None,
         'y2lim': None,
@@ -1178,10 +1229,15 @@ class Model:
             _add_row,
             input_owner_by_id=self._input_owner_by_id,
         )
+        profile_units = self.settings.profile_units
+        profile_bucket = 4 if self.is_first_iteration else 5
         for component in plan["components"]:
             component.coupled_eqs = eq_context
             try:
-                component.calculate()
+                if profile_units:
+                    self._profile_unit_call(component, component.calculate, profile_bucket)
+                else:
+                    component.calculate()
             finally:
                 component.coupled_eqs = None
 
@@ -1477,6 +1533,7 @@ class Model:
         self.time = self.settings.start_time
         self.iteration = -1
         self.is_first_step = True
+        profile_units = self.settings.profile_units
         
 
         # Initialize the list of outputs. This is extended based on the component settings
@@ -1485,6 +1542,8 @@ class Model:
         # Do an initial pass to assign names to all unnamed components based on class name
         current_component_names = []
         for item in dir(self):
+            if item == 'profiler_results':
+                continue
             itemobj = getattr(self, item)
             if isinstance(itemobj, Component):
                 if itemobj.name == "":
@@ -1500,7 +1559,8 @@ class Model:
         # ------------------------------------------------------------
         # Loop through all attributes of the model to find components, assign names, and call presim_setup
         for item in dir(self):
-
+            if item == 'profiler_results':
+                continue
             itemobj = getattr(self, item)
 
             # If the object is a component...            
@@ -1521,7 +1581,10 @@ class Model:
 
 
                 # Handle component presim_setup here
-                itemobj.presim_setup()
+                if profile_units:
+                    self._profile_unit_call(itemobj, itemobj.presim_setup, 0)
+                else:
+                    itemobj.presim_setup()
                 # Name all component values; only outputs become historian series.
                 cnames = itemobj.auto_assign_names()
                 # Add this component to the model's list of components
@@ -1558,9 +1621,13 @@ class Model:
             raise RuntimeError("Cannot finalize before a timestep has completed.")
 
         self._finalization_state = "running"
+        profile_units = self.settings.profile_units
         try:
             for component in self._components:
-                component.postsim_calcs()
+                if profile_units:
+                    self._profile_unit_call(component, component.postsim_calcs, 6)
+                else:
+                    component.postsim_calcs()
         except BaseException:
             self._finalization_state = "failed"
             raise
@@ -1576,6 +1643,8 @@ class Model:
         """
         components = []
         for attribute in dir(self):
+            if attribute == 'profiler_results':
+                continue
             item = getattr(self, attribute)
             if isinstance(item, Component):
                 components.append((attribute, item))
@@ -1806,6 +1875,7 @@ class Model:
             self.initialize()
 
         timestep = self.settings.timestep
+        profile_units = self.settings.profile_units
         if timestep <= 0:
             raise ValueError("Invalid time settings. Ensure that timestep is positive.")
 
@@ -1896,6 +1966,7 @@ class Model:
             # -----------------------------------------------------------------
             max_abs_err = 0.
             max_rel_err = 0.
+            profile_bucket = 1 if self.is_first_iteration else 2
             for component in self._components:
                 # Update connections first
                 for input in component.get_inputs(connected_only=True):
@@ -1904,7 +1975,10 @@ class Model:
                     max_rel_err = max(max_rel_err, np.max(input.connection.err_rel))
 
                 # Calculate
-                component.calculate()
+                if profile_units:
+                    self._profile_unit_call(component, component.calculate, profile_bucket)
+                else:
+                    component.calculate()
             
             if all_converged and not self.is_first_iteration:
                 break
@@ -1940,7 +2014,10 @@ class Model:
         self.historian['timestep'].append(timestep)
         self.historian['iterations'].append(self.iteration)
         for component in self._components:
-            component.calculate()
+            if profile_units:
+                self._profile_unit_call(component, component.calculate, 3)
+            else:
+                component.calculate()
             for input in component.get_inputs(connected_only=True):
                 input.connection.reset_for_step()
 

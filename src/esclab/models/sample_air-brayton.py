@@ -36,6 +36,12 @@ model.combustor = Combustor()
 model.cooler = Cooler()
 model.summary = Summary()
 
+model.settings.stop_time = 8760*3600*1/12
+model.settings.start_time = 0
+model.time = model.settings.start_time
+model.settings.timestep = 3600
+model.settings.profile_units = True
+
 model.initialize()
 
 # Set parameters and initial values 
@@ -92,17 +98,15 @@ model.add_plotter_simstats(update_every=10, nmax_points=100)
 model.add_network_graph()
 
 
-
-
-model.settings.stop_time = 8760*3600*1/12
-model.settings.start_time = 0
-model.time = model.settings.start_time
-model.settings.timestep = 3600
-
 while model.time < model.settings.stop_time:
     # if model.time > 3600*24*10:
     #     model.settings.timestep = 3600*.25
     # model.settings.timestep = 3600 + 1800*np.sin(2*np.pi*model.time/(3600*24))
     model.step()
+
+# Print profiler summary
+if model.settings.profile_units:
+    print('\nProfiler summary by unit:')
+    print(model.profiler_results.groupby('unit').percent_unit_time.sum())
 
 model.wait_for_plots()
