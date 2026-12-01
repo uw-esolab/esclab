@@ -138,6 +138,9 @@ class _ToggleLegend(qtg.LegendItem):
 
 
 class OnlinePlotter:
+    _AXIS_GRID_ATTRIBUTES = {
+        'bottom': 'show_xgrid', 'left': 'show_y1grid', 'right': 'show_y2grid',
+    }
     app = None
     main_window = None
     tab_widget = None
@@ -459,7 +462,7 @@ class OnlinePlotter:
     y2 | [d, e, f, ...] component input or output values to be plotted on axis 2
     """
 
-    def __init__(self, y1, y2, y1lim, y2lim, y1label, y2label, nmax_points, update_every, plotter_size=(0.9, 0.9), tab_title=None, show_live=True, time_units='sec', *, font_size=None, font_color='#c0c0c0', bg_color=None, line_weights=2, line_styles=None, line_colors=None, grid=True, grid_horizontal=True, grid_vertical=True, array_config=None):
+    def __init__(self, y1, y2, y1lim, y2lim, y1label, y2label, nmax_points, update_every, plotter_size=(0.9, 0.9), tab_title=None, show_live=True, time_units='sec', *, font_size=None, font_color='#c0c0c0', bg_color=None, line_weights=2, line_styles=None, line_colors=None, grid=True, grid_horizontal=True, grid_vertical=True, show_grid=True, show_y1grid=None, show_y2grid=None, show_xgrid=None, array_config=None):
         """Plot time supplied in seconds using the selected display units.
 
         time_units must be nsec, msec, sec (default), min, hr, day, week,
@@ -491,6 +494,12 @@ class OnlinePlotter:
         self.grid = grid
         self.grid_horizontal = grid_horizontal
         self.grid_vertical = grid_vertical
+        self.show_grid = bool(show_grid)
+        default_xgrid = self.show_grid and self.grid and self.grid_vertical
+        self.show_xgrid = default_xgrid if show_xgrid is None else bool(show_xgrid)
+        default_ygrid = self.show_grid and self.grid and self.grid_horizontal
+        self.show_y1grid = default_ygrid if show_y1grid is None else bool(show_y1grid)
+        self.show_y2grid = default_ygrid if show_y2grid is None else bool(show_y2grid)
         if font_size is not None and (not np.isfinite(font_size) or font_size <= 0):
             raise ValueError('font_size must be a positive finite number')
         self._initial_font_size = font_size
@@ -667,8 +676,8 @@ class OnlinePlotter:
         self.ax1.legend = self.legend_y1
         self.legend_y1.setBrush(QtGui.QBrush(QtGui.QColor(255, 255, 255, 40)))
         self.legend_y2 = None
-        self.ax1.showGrid(x=self.grid and self.grid_vertical,
-                          y=self.grid and self.grid_horizontal, alpha=0.3)
+        self.ax1.showGrid(x=self.show_xgrid,
+                          y=self.show_y1grid, alpha=0.3)
         # pyqtgraph's built-in autoscale button only fits the currently-loaded
         # window of data, not the full history; use the "Fit All" button instead.
         self.ax1.hideButtons()
@@ -698,7 +707,7 @@ class OnlinePlotter:
             self.ax1.scene().addItem(self.ax2)
             self.ax1.getAxis("right").linkToView(self.ax2)
             self.ax1.getAxis("right").setGrid(
-                0.3 if self.grid and self.grid_horizontal else False)
+                0.3 if self.show_y2grid else False)
             self.ax2.setXLink(self.ax1)
             self.ax1.getAxis("right").setLabel(self.y2label, color="#c0c0c0")
             self.legend_y2 = _ToggleLegend(offset=(-10, 10))
@@ -722,7 +731,7 @@ class OnlinePlotter:
                 self.y2_lines.append(line)
                 c += 1
 
-        self._add_axis_color_buttons()
+        self._add_axis_controls()
         self.win.nextRow()
         self.ax_conv = self.win.addPlot()
         self.ax_conv.setMaximumHeight(18)
@@ -759,14 +768,15 @@ class OnlinePlotter:
             self._build_widgets()
         self.__refresh_plot()
 
-    def _add_axis_color_buttons(self):
+    def _add_axis_controls(self):
         self._axis_color_buttons = {}
+        self._axis_grid_buttons = {}
         for name, column, label in (('left', 0, 'y1'), ('right', 2, 'y2')):
             if name == 'right' and self.y2_items is None:
                 continue
             corner = qtg.GraphicsWidget()
-            corner.setMinimumSize(18, 18)
-            corner.setMaximumSize(18, 18)
+            corner.setMinimumSize(36, 18)
+            corner.setMaximumSize(36, 18)
             button = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
                                     width=18, parentItem=corner)
             button.setCursor(QtCore.Qt.PointingHandCursor)
@@ -776,6 +786,52 @@ class OnlinePlotter:
             self.ax1.layout.addItem(corner, 1, column,
                                     alignment=QtCore.Qt.AlignCenter)
             self._axis_color_buttons[name] = button
+            toggle = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
+                                    width=18, parentItem=corner)
+            toggle.setPos(18, 0)
+            toggle.setCursor(QtCore.Qt.PointingHandCursor)
+            toggle.clicked.connect(lambda item, axis=name: self._toggle_axis_grid(axis))
+            self._axis_grid_buttons[name] = toggle
+
+        corner = qtg.GraphicsWidget()
+        corner.setMinimumSize(18, 18)
+        corner.setMaximumSize(18, 18)
+        toggle = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
+                                width=18, parentItem=corner)
+        toggle.setCursor(QtCore.Qt.PointingHandCursor)
+        toggle.clicked.connect(lambda item: self._toggle_axis_grid('bottom'))
+        self.ax1.layout.addItem(corner, 3, 0,
+                                alignment=QtCore.Qt.AlignRight | QtCore.Qt.AlignTop)
+        self._axis_grid_buttons['bottom'] = toggle
+
+    def _axis_grid_enabled(self, name):
+        return getattr(self, self._AXIS_GRID_ATTRIBUTES[name])
+
+    def _toggle_axis_grid(self, name):
+        enabled = not self._axis_grid_enabled(name)
+        setattr(self, self._AXIS_GRID_ATTRIBUTES[name], enabled)
+        self.ax1.getAxis(name).setGrid(0.3 if enabled else False)
+        self._update_axis_grid_buttons()
+
+    def _update_axis_grid_buttons(self):
+        for name, button in self._axis_grid_buttons.items():
+            enabled = self._axis_grid_enabled(name)
+            label = {'bottom': 'x', 'left': 'y1', 'right': 'y2'}[name]
+            button.setToolTip(f'{"Hide" if enabled else "Show"} {label} grid')
+            icon = QtGui.QPixmap(18, 18)
+            icon.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(icon)
+            color = self._axis_colors.get(name, self.font_color)
+            painter.setPen(color if enabled else QtGui.QColor('#808080'))
+            painter.drawRect(4, 4, 9, 9)
+            if enabled:
+                for offset in (7, 10):
+                    painter.drawLine(offset, 4, offset, 13)
+                    painter.drawLine(4, offset, 13, offset)
+            else:
+                painter.drawLine(4, 13, 13, 4)
+            painter.end()
+            button.setPixmap(icon)
 
     def _choose_axis_color(self, name):
         color = QtWidgets.QColorDialog.getColor(
@@ -795,6 +851,7 @@ class OnlinePlotter:
             painter.drawRect(4, 4, 9, 9)
             painter.end()
             button.setPixmap(swatch)
+        self._update_axis_grid_buttons()
 
     @classmethod
     def adjust_font_size(cls, delta):

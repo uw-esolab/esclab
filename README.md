@@ -265,15 +265,27 @@ colors within these lists. Styles accept Matplotlib format strings, including
 override colors embedded in format strings. `None` restores the default palette
 or styles (solid for `y1`, dashed for `y2`); the default width is 2.
 
-Grid options also work through direct keywords and global defaults. All three
-default to `True`: `grid` enables the grid overall, `grid_horizontal` enables
-horizontal lines, and `grid_vertical` enables vertical lines. `grid=False`
-hides both directions regardless of the directional settings.
+Grid options work through direct keywords and global defaults. `show_grid`
+defaults to `True` and controls both y-axis grids and the vertical grid.
+`show_xgrid`, `show_y1grid`, and `show_y2grid` independently override the corresponding axis
+grid when set to `True` or `False`. Omit them, or pass `None`, to defer to
+`show_grid`. Each y axis has a small grid toggle beside its color picker;
+click it to show or hide that axis's horizontal grid without changing the
+other axis or the vertical grid. A matching toggle to the left of the x axis
+controls the vertical grid independently.
+
+The existing `grid`, `grid_horizontal`, and `grid_vertical` options remain
+supported (all default to `True`). They further restrict inherited grid
+visibility; explicit `show_xgrid`, `show_y1grid`, and `show_y2grid` values take
+precedence for their respective grids.
 
 ```python
-model.settings.global_plotter_args.update(grid=True, grid_vertical=False)
+model.settings.global_plotter_args.update(show_grid=True, grid_vertical=False)
 model.add_plotter([model.storage.charge])  # horizontal grid only
-model.add_plotter([model.storage.flow_in], grid=False)  # no grid
+model.add_plotter([model.storage.flow_in], show_grid=False)  # no grid
+# Show only the y2 horizontal grid, even with the overall grid disabled:
+model.add_plotter([model.storage.charge], [model.storage.flow_in],
+                  show_grid=False, show_y2grid=True)
 ```
 
 Definitions:

@@ -701,6 +701,10 @@ class Model:
         'grid': True,
         'grid_horizontal': True,
         'grid_vertical': True,
+        'show_grid': True,
+        'show_y1grid': None,
+        'show_y2grid': None,
+        'show_xgrid': None,
         'array_config': None,
     }
 
@@ -769,6 +773,8 @@ class Model:
                     font_size=_NOT_SET, font_color=_NOT_SET, bg_color=_NOT_SET,
                     line_weights=_NOT_SET, line_styles=_NOT_SET, line_colors=_NOT_SET,
                     grid=_NOT_SET, grid_horizontal=_NOT_SET, grid_vertical=_NOT_SET,
+                    show_grid=_NOT_SET, show_y1grid=_NOT_SET, show_y2grid=_NOT_SET,
+                    show_xgrid=_NOT_SET,
                     array_config=_NOT_SET):
         """
         Add a plotter to the model to visualize component inputs and outputs over time.
@@ -817,8 +823,14 @@ class Model:
             y2 values] lists matching each axis's series count. Scalars or
             single-entry lists apply to every series. None restores defaults.
         grid, grid_horizontal, grid_vertical : bool, optional
-            Show the grid and its horizontal/vertical lines (all default True).
-            Setting grid=False hides both directions.
+            Legacy grid controls (all default True). Per-axis show_xgrid,
+            show_y1grid, and show_y2grid values take precedence.
+        show_grid : bool, optional
+            Show both y-axis grids and the vertical grid (default True).
+        show_xgrid, show_y1grid, show_y2grid : bool or None, optional
+            Override the corresponding axis grid visibility. None (default)
+            defers to show_grid and the legacy grid controls. Buttons above
+            each y axis and to the left of the x axis toggle grids independently.
         array_config : dict or list of dict, optional
             Configuration for vector signals shaped (m,) or (1, m).
             A dict applies to all signals; a list matches y1 then y2.
@@ -838,6 +850,8 @@ class Model:
             font_size=font_size, font_color=font_color, bg_color=bg_color,
             line_weights=line_weights, line_styles=line_styles, line_colors=line_colors,
             grid=grid, grid_horizontal=grid_horizontal, grid_vertical=grid_vertical,
+            show_grid=show_grid, show_y1grid=show_y1grid, show_y2grid=show_y2grid,
+            show_xgrid=show_xgrid,
             array_config=array_config,
         ))
         self._add_plotter(y1, y2, options)

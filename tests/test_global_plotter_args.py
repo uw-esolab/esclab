@@ -151,3 +151,34 @@ def test_existing_positional_arguments_override_globals(model):
         assert plotter._tab_title is None
         assert plotter.nmax_points == 1000
         assert plotter.update_every == 1
+
+
+@pytest.mark.parametrize('stats', [False, True])
+def test_y_grid_global_defaults_and_explicit_overrides(model, stats):
+    model.settings.global_plotter_args = dict(
+        show_grid=False, show_y1grid=True, show_y2grid=False)
+    add = model.add_plotter_simstats if stats else lambda **kw: model.add_plotter(1., 2., **kw)
+    add()
+    inherited = model._plotters[-1]
+    assert (inherited.show_grid, inherited.show_y1grid, inherited.show_y2grid) == (False, True, False)
+    add(show_grid=True, show_y1grid=None, show_y2grid=None)
+    explicit = model._plotters[-1]
+    assert (explicit.show_grid, explicit.show_y1grid, explicit.show_y2grid) == (True, True, True)
+    add(show_y1grid=False, show_y2grid=True)
+    overridden = model._plotters[-1]
+    assert (overridden.show_grid, overridden.show_y1grid, overridden.show_y2grid) == (False, False, True)
+    assert model.settings.global_plotter_args == dict(
+        show_grid=False, show_y1grid=True, show_y2grid=False)
+
+
+@pytest.mark.parametrize('stats', [False, True])
+def test_x_grid_global_default_and_explicit_override(model, stats):
+    model.settings.global_plotter_args = dict(show_grid=False, show_xgrid=True)
+    add = model.add_plotter_simstats if stats else lambda **kw: model.add_plotter(1., **kw)
+    add()
+    assert model._plotters[-1].show_xgrid is True
+    add(show_xgrid=None)
+    assert model._plotters[-1].show_xgrid is False
+    add(show_grid=True, show_xgrid=False)
+    assert model._plotters[-1].show_xgrid is False
+    assert model.settings.global_plotter_args == dict(show_grid=False, show_xgrid=True)
