@@ -1,4 +1,5 @@
 import pytest
+import numpy as np
 
 from esclab.plotting import OnlinePlotter
 
@@ -105,3 +106,33 @@ def test_x_grid_override_takes_precedence_over_legacy_vertical_setting(make_plot
     plotter = make_plotter(grid_vertical=False, show_xgrid=True)
     assert plotter.show_xgrid
     assert plotter.ax1.getAxis('bottom').grid
+
+
+def test_axis_fit_buttons_change_only_selected_axis(make_plotter):
+    plotter = make_plotter()
+    assert set(plotter._axis_fit_buttons) == {'bottom', 'left', 'right'}
+    plotter._axis_fit_buttons['bottom'].clicked.emit(None)  # Empty history.
+    plotter.log_step(0.)
+    plotter.log_step(100.)
+    plotter.y1_data[0][:2] = [10., 20.]
+    plotter.y2_data[0][:2] = [100., 200.]
+
+    def ranges():
+        return np.array([plotter.ax1.viewRange()[0], plotter.ax1.viewRange()[1],
+                         plotter.ax2.viewRange()[1]])
+
+    for index, name in enumerate(('bottom', 'left', 'right')):
+        plotter.ax1.setRange(xRange=(40., 50.), yRange=(70., 80.), padding=0)
+        plotter.ax2.setYRange(700., 800., padding=0)
+        before = ranges()
+        button = plotter._axis_fit_buttons[name]
+        assert not button.sceneBoundingRect().intersects(
+            plotter._axis_grid_buttons[name].sceneBoundingRect())
+        button.clicked.emit(button)
+        plotter.app.processEvents()
+        after = ranges()
+        low, high = ((0., 100.), (10., 20.), (100., 200.))[index]
+        assert after[index, 0] < low < high < after[index, 1]
+        np.testing.assert_allclose(np.delete(after, index, axis=0),
+                                   np.delete(before, index, axis=0))
+        assert not plotter._auto_follow

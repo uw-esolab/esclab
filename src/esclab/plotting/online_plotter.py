@@ -775,8 +775,8 @@ class OnlinePlotter:
             if name == 'right' and self.y2_items is None:
                 continue
             corner = qtg.GraphicsWidget()
-            corner.setMinimumSize(36, 18)
-            corner.setMaximumSize(36, 18)
+            corner.setMinimumSize(54, 18)
+            corner.setMaximumSize(54, 18)
             button = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
                                     width=18, parentItem=corner)
             button.setCursor(QtCore.Qt.PointingHandCursor)
@@ -794,8 +794,8 @@ class OnlinePlotter:
             self._axis_grid_buttons[name] = toggle
 
         corner = qtg.GraphicsWidget()
-        corner.setMinimumSize(18, 18)
-        corner.setMaximumSize(18, 18)
+        corner.setMinimumSize(36, 18)
+        corner.setMaximumSize(36, 18)
         toggle = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
                                 width=18, parentItem=corner)
         toggle.setCursor(QtCore.Qt.PointingHandCursor)
@@ -803,6 +803,35 @@ class OnlinePlotter:
         self.ax1.layout.addItem(corner, 3, 0,
                                 alignment=QtCore.Qt.AlignRight | QtCore.Qt.AlignTop)
         self._axis_grid_buttons['bottom'] = toggle
+        self._axis_fit_buttons = {}
+        for name, grid_button in self._axis_grid_buttons.items():
+            button = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
+                                    width=18, parentItem=grid_button.parentItem())
+            button.setPos(grid_button.pos().x() + 18, 0)
+            button.setCursor(QtCore.Qt.PointingHandCursor)
+            label = {'bottom': 'x', 'left': 'y1', 'right': 'y2'}[name]
+            button.setToolTip(f'Fit {label} axis to full data history')
+            button.clicked.connect(lambda item, axis=name: self._fit_to_full_data(axis))
+            self._axis_fit_buttons[name] = button
+
+    def _update_axis_fit_buttons(self):
+        for name, button in self._axis_fit_buttons.items():
+            icon = QtGui.QPixmap(18, 18)
+            icon.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(icon)
+            painter.setPen(self._axis_colors.get(name, self.font_color))
+            painter.translate(9, 9)
+            if name != 'bottom':
+                painter.rotate(90)
+            # Outward arrows between two bounds, occupying a 10 px square.
+            painter.drawLine(-5, -5, -5, 4)
+            painter.drawLine(4, -5, 4, 4)
+            painter.drawLine(-5, 0, 4, 0)
+            for end, inner in ((-5, -3), (4, 2)):
+                painter.drawLine(end, 0, inner, -2)
+                painter.drawLine(end, 0, inner, 2)
+            painter.end()
+            button.setPixmap(icon)
 
     def _axis_grid_enabled(self, name):
         return getattr(self, self._AXIS_GRID_ATTRIBUTES[name])
@@ -852,6 +881,7 @@ class OnlinePlotter:
             painter.end()
             button.setPixmap(swatch)
         self._update_axis_grid_buttons()
+        self._update_axis_fit_buttons()
 
     @classmethod
     def adjust_font_size(cls, delta):
@@ -1167,9 +1197,11 @@ class OnlinePlotter:
             bounds[0].setData(x, lower)
             bounds[1].setData(x, upper)
 
-    def _fit_to_full_data(self):
+    def _fit_to_full_data(self, axis=None):
         """Zoom out to the entire logged history, bypassing pyqtgraph's own autoscale
-        button which only fits to whatever slice is currently set on the plot items."""
+        button which only fits to whatever slice is currently set on the plot items.
+        axis optionally restricts fitting to bottom (X), left (Y1), or right (Y2).
+        """
         n = self._fill_idx
         if n == 0:
             return
@@ -1178,14 +1210,21 @@ class OnlinePlotter:
         if OnlinePlotter.follow_button is not None:
             OnlinePlotter.follow_button.setChecked(False)
 
-        x_view = self.x_data[:n]
-        self.ax1.setXRange(x_view[0], x_view[n - 1], padding=0.02)
+        if axis is not None:
+            # Loading a wider X slice must not autorange the other axes.
+            self.ax1.vb.disableAutoRange()
+            if self.y2_items is not None:
+                self.ax2.disableAutoRange()
 
-        for offset, buffers, target, limits in (
-            (0, self.y1_data, self.ax1, self._y1lim),
-            (len(self.y1_items), self.y2_data, getattr(self, 'ax2', None), self._y2lim),
+        x_view = self.x_data[:n]
+        if axis in (None, 'bottom'):
+            self.ax1.setXRange(x_view[0], x_view[n - 1], padding=0.02)
+
+        for name, offset, buffers, target, limits in (
+            ('left', 0, self.y1_data, self.ax1, self._y1lim),
+            ('right', len(self.y1_items), self.y2_data, getattr(self, 'ax2', None), self._y2lim),
         ):
-            if target is None or limits is not None:
+            if target is None or limits is not None or axis not in (None, name):
                 continue
             ranges = []
             for i, buffer in enumerate(buffers):

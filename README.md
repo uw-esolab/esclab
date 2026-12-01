@@ -213,6 +213,9 @@ toggled separately. These controls work during live simulation and after it
 finishes. Hidden traces continue recording data and restore their history when
 shown again. "Fit All" scales to visible traces; if an axis has no visible finite
 values, its current Y range is preserved. Explicit Y limits remain in effect.
+Small fit buttons beside the axis grid toggles fit x, y1, or y2 independently
+using the full logged history. They disable Follow while preserving the other
+axes' ranges; the y-axis buttons also respect hidden traces and explicit limits.
 
 To measure component execution time and call counts, enable unit profiling
 before initialization or the first `connect()` call:
