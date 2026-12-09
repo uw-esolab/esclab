@@ -1,0 +1,742 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="6131.6538"
+   height="4121.0098"
+   viewBox="0 0 6131.6538 4121.0098"
+   version="1.1"
+   id="svg1"
+   sodipodi:docname="ESCLab_Logo.svg"
+   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   inkscape:export-filename="ESCLab_Logo_dark.png"
+   inkscape:export-xdpi="44.173912"
+   inkscape:export-ydpi="44.173912"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:cc="http://creativecommons.org/ns#"
+   xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <defs
+     id="defs1">
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect53"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect45"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect40"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect36"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect32"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect28"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect20"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect18"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect12"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect8"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect26"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect24"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect15"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect10"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <linearGradient
+       id="linearGradient3"
+       inkscape:collect="always">
+      <stop
+         style="stop-color:#c5050c;stop-opacity:1;"
+         offset="0"
+         id="stop3" />
+      <stop
+         style="stop-color:#f0a720;stop-opacity:1;"
+         offset="1"
+         id="stop4" />
+    </linearGradient>
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient3"
+       id="linearGradient4"
+       x1="700"
+       y1="400"
+       x2="658.6803"
+       y2="795.20819"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="matrix(0.98398375,0,0,0.98398375,8.701425,140.62983)" />
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipPath10">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path10"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect15">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path15"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect24">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path24"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect26">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path26"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect8">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path8"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect12">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path12"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect18">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:4.22163;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+         d="M 414.8068,1028.8533 351.0786,985 414.8068,941.14675 h -89.61778 v 87.70655 z"
+         id="path18"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect28">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+         d="m 321.51099,1080.5721 v 80 h 105 l -50,-40 50,-40 z"
+         id="path28"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipPath19-4">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+         d="m 321.51099,1080.5721 v 80 h 105 l -50,-40 50,-40 z"
+         id="path20-8"
+         sodipodi:nodetypes="cccccc"
+         display="none" />
+      <path
+         id="lpe_path-effect20-8"
+         style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+         class="powerclip"
+         d="M 223.49986,237.72606 H 916.46608 V 1156.6923 H 223.49986 Z m 98.01113,842.84604 v 80 h 105 l -50,-40 50,-40 z" />
+    </clipPath>
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect20-2"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect20-2">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+         d="m 321.51099,1080.5721 v 80 h 105 l -50,-40 50,-40 z"
+         id="path29"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect32">
+      <path
+         style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+         d="m 321.51099,1080.5721 v 80 h 105 l -50,-40 50,-40 z"
+         id="path32"
+         sodipodi:nodetypes="cccccc"
+         display="block" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipPath39">
+      <g
+         id="g40"
+         display="none">
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 339.51099,1080.5721 v 80 h 90 l -50,-40 50,-40 z"
+           id="path39"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 799.51099,235.57211 v 80 h -90 l 50,-40 -50,-40 z"
+           id="path40"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+      </g>
+      <path
+         id="lpe_path-effect40"
+         class="powerclip"
+         d="M 223.49986,237.72606 H 916.46608 V 1156.6923 H 223.49986 Z m 116.01113,842.84604 v 80 h 90 l -50,-40 50,-40 z m 460,-844.99999 h -90 l 50,40 -50,40 h 90 z" />
+    </clipPath>
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect45">
+      <g
+         id="g46"
+         display="none">
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 339.51099,1080.5721 v 80 h 90 l -50,-40 50,-40 z"
+           id="path45"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 799.51099,235.57211 v 80 h -90 l 50,-40 -50,-40 z"
+           id="path46"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+      </g>
+      <path
+         id="lpe_path-effect45"
+         class="powerclip"
+         d="M 223.49986,237.72606 H 916.46608 V 1156.6923 H 223.49986 Z m 116.01113,842.84604 v 80 h 90 l -50,-40 50,-40 z m 460,-844.99999 h -90 l 50,40 -50,40 h 90 z" />
+    </clipPath>
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient3"
+       id="linearGradient47"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="matrix(0.98398375,0,0,0.98398375,8.701425,140.62983)"
+       x1="700"
+       y1="400"
+       x2="658.6803"
+       y2="795.20819" />
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipPath39-6">
+      <g
+         id="g40-8"
+         display="none">
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 339.51099,1080.5721 v 80 h 90 l -50,-40 50,-40 z"
+           id="path39-5"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 799.51099,235.57211 v 80 h -90 l 50,-40 -50,-40 z"
+           id="path40-7"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+      </g>
+      <path
+         id="lpe_path-effect40-6"
+         class="powerclip"
+         d="M 223.49986,237.72606 H 916.46608 V 1156.6923 H 223.49986 Z m 116.01113,842.84604 v 80 h 90 l -50,-40 50,-40 z m 460,-844.99999 h -90 l 50,40 -50,40 h 90 z" />
+    </clipPath>
+    <inkscape:path-effect
+       effect="powerclip"
+       message=""
+       id="path-effect40-1"
+       is_visible="true"
+       lpeversion="1"
+       inverse="true"
+       flatten="false"
+       hide_clip="false" />
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect40-1">
+      <g
+         id="g48"
+         display="none">
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 339.51099,1080.5721 v 80 h 90 l -50,-40 50,-40 z"
+           id="path47"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 799.51099,235.57211 v 80 h -90 l 50,-40 -50,-40 z"
+           id="path48"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+      </g>
+      <path
+         id="lpe_path-effect40-1"
+         class="powerclip"
+         d="M 223.49986,237.72606 H 916.46608 V 1156.6923 H 223.49986 Z m 116.01113,842.84604 v 80 h 90 l -50,-40 50,-40 z m 460,-844.99999 h -90 l 50,40 -50,40 h 90 z" />
+    </clipPath>
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient3"
+       id="linearGradient49"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="matrix(0.98398375,0,0,0.98398375,4744.6811,710.18412)"
+       x1="700"
+       y1="400"
+       x2="658.6803"
+       y2="795.20819" />
+    <clipPath
+       clipPathUnits="userSpaceOnUse"
+       id="clipath_lpe_path-effect53">
+      <g
+         id="g54"
+         display="none">
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 339.51099,1080.5721 v 80 h 90 l -50,-40 50,-40 z"
+           id="path53"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+        <path
+           style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+           d="m 799.51099,235.57211 v 80 h -90 l 50,-40 -50,-40 z"
+           id="path54"
+           sodipodi:nodetypes="cccccc"
+           display="block" />
+      </g>
+      <path
+         id="lpe_path-effect53"
+         class="powerclip"
+         d="M 223.49986,237.72606 H 916.46608 V 1156.6923 H 223.49986 Z m 116.01113,842.84604 v 80 h 90 l -50,-40 50,-40 z m 460,-844.99999 h -90 l 50,40 -50,40 h 90 z" />
+    </clipPath>
+  </defs>
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     showgrid="false"
+     inkscape:zoom="0.10543887"
+     inkscape:cx="1062.2269"
+     inkscape:cy="1455.8199"
+     inkscape:window-width="1920"
+     inkscape:window-height="1009"
+     inkscape:window-x="1912"
+     inkscape:window-y="-8"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg1">
+    <inkscape:grid
+       id="grid1"
+       units="px"
+       originx="425.48104"
+       originy="598.70971"
+       spacingx="1"
+       spacingy="1"
+       empcolor="#0099e5"
+       empopacity="0.30196078"
+       color="#0099e5"
+       opacity="0.14901961"
+       empspacing="5"
+       enabled="true"
+       visible="false" />
+  </sodipodi:namedview>
+  <title
+     id="title1">ESCLab logo</title>
+  <rect
+     style="fill:#000000;fill-opacity:1;stroke:none;stroke-width:71.811;stroke-linejoin:miter;stroke-dasharray:none;stroke-opacity:1"
+     id="rect9"
+     width="3907.4165"
+     height="1345.7738"
+     x="433.97006"
+     y="2047.3206"
+     ry="0" />
+  <metadata
+     id="metadata5">
+    <rdf:RDF>
+      <cc:Work
+         rdf:about="">
+        <dc:title>ESCLab logo</dc:title>
+      </cc:Work>
+    </rdf:RDF>
+  </metadata>
+  <text
+     xml:space="preserve"
+     style="font-weight:600;font-size:18.6667px;line-height:0.95;font-family:'Source Sans 3';-inkscape-font-specification:'Source Sans 3 Semi-Bold';letter-spacing:1px;writing-mode:lr-tb;direction:ltr;fill:#000000;stroke-width:53.8961"
+     x="1804.609"
+     y="1793.3309"
+     id="text1"><tspan
+       sodipodi:role="line"
+       id="tspan1"
+       x="1804.609"
+       y="1793.3309"
+       style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-family:Aptos;-inkscape-font-specification:Aptos" /></text>
+  <g
+     id="g6"
+     transform="translate(433.97006,633.1376)"
+     inkscape:export-filename="ESCLab_Logo.png"
+     inkscape:export-xdpi="44.173912"
+     inkscape:export-ydpi="44.173912">
+    <path
+       id="monogram"
+       inkscape:label="Stacked esc monogram"
+       fill="#C5050C"
+       fill-rule="evenodd"
+       d="M 513.97706,1060.9793 C 426.9929,1056.7285 362.1287,1015.1454 340.77625,949.95646 311.57161,860.81737 378.46282,773.96112 492.32942,753.14003 c 67.05849,-12.26043 128.587,-3.32586 171.21318,24.86527 21.75587,14.38585 23.08425,19.71903 7.92106,31.93027 -19.56159,15.76343 -32.05819,18.16434 -66.4681,12.78195 -71.34866,-11.16821 -106.07345,-6.98628 -137.71836,16.5998 -35.36438,26.35109 -46.80811,65.05118 -29.51951,99.81532 24.80622,49.86829 106.162,68.20976 181.16124,40.83532 38.46393,-14.0316 72.19489,-48.83511 85.50819,-88.19446 10.24327,-30.32638 10.38103,-72.91319 0.30504,-99.72675 -14.44489,-38.45409 -42.4097,-63.14224 -88.42079,-78.06928 -14.01192,-4.546 -33.28816,-8.96408 -84.6226,-19.40415 C 473.43694,682.736 446.08219,675.76939 427.34714,667.98607 380.87359,648.7 348.51036,620.17431 330.84785,582.93052 313.45102,546.26729 318.85309,497.4125 344.7417,457.34468 394.21641,380.76122 496.18664,332.87074 609.42349,333.03801 c 41.54379,0.059 68.18023,5.2348 94.23612,18.28242 61.61706,30.86757 76.01275,100.61234 30.23782,146.52502 -22.47418,22.54307 -50.38981,34.81335 -90.51666,39.78246 -15.29111,1.88925 -190.54845,2.30252 -194.00224,0.45264 -2.72563,-1.4563 -4.77232,-6.79933 -4.76248,-12.43756 0.0196,-11.9062 21.39181,-34.72478 41.73075,-44.57447 14.18905,-6.85836 14.23825,-6.8682 89.44412,-6.88788 74.04478,-0.0196 77.22305,-0.22632 87.99767,-5.54967 27.63027,-13.64785 26.36092,-47.80192 -2.30252,-62.07953 -26.16413,-13.04763 -91.59905,-10.98126 -138.65315,4.36888 -117.66477,38.39505 -144.38977,137.98405 -49.19919,183.3457 21.58861,10.28263 44.03328,16.23573 99.87435,26.49868 97.03064,17.82978 135.16001,30.3559 168.83193,55.46716 37.73578,28.1321 59.01935,69.4791 67.45209,131.04696 2.06636,15.0943 1.82037,55.50652 -0.42312,67.40288 -12.67371,67.39305 -59.68845,124.9266 -127.47508,156.0007 -46.64084,21.3919 -111.33777,33.0619 -167.91684,30.2969 z"
+       style="fill:url(#linearGradient4);stroke-width:0.983984"
+       inkscape:export-filename="ESCLab_Logo.png"
+       inkscape:export-xdpi="44.173912"
+       inkscape:export-ydpi="44.173912" />
+    <text
+       xml:space="preserve"
+       style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:728.539px;line-height:0.95;font-family:'Red Hat Display';-inkscape-font-specification:'Red Hat Display';letter-spacing:5.12925px;writing-mode:lr-tb;direction:ltr;fill:#545a5e;fill-opacity:1;stroke:#535a5f;stroke-width:34.195;stroke-dasharray:none;stroke-opacity:1"
+       x="989.40826"
+       y="954.38391"
+       id="text2"><tspan
+         sodipodi:role="line"
+         id="tspan2"
+         x="989.40826"
+         y="954.38391"
+         style="line-height:0.95;letter-spacing:5.12925px;fill:#545a5e;fill-opacity:1;stroke:#535a5f;stroke-width:34.195;stroke-dasharray:none;stroke-opacity:1">ESCLab</tspan></text>
+    <rect
+       style="fill:#545a5e;fill-opacity:0;stroke:none;stroke-width:33.3333;stroke-dasharray:none;stroke-opacity:1"
+       id="rect2"
+       width="3802.4836"
+       height="1216.4458"
+       x="43.491924"
+       y="87.182159"
+       ry="0" />
+    <path
+       style="fill:none;fill-opacity:1;stroke:#545a60;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+       id="rect19"
+       width="618.69952"
+       height="844.69952"
+       x="260.63321"
+       y="274.85941"
+       ry="46.294537"
+       clip-path="url(#clipPath39)"
+       sodipodi:type="rect"
+       inkscape:path-effect="#path-effect40"
+       d="M 306.92775,274.85941 H 833.0382 c 25.64717,0 46.29453,20.64736 46.29453,46.29453 v 752.11046 c 0,25.6472 -20.64736,46.2945 -46.29453,46.2945 H 306.92775 c -25.64718,0 -46.29454,-20.6473 -46.29454,-46.2945 V 321.15394 c 0,-25.64717 20.64736,-46.29453 46.29454,-46.29453 z" />
+    <path
+       style="fill:#545a60;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 789.11002,275.57211 -75,-60 v 120 z"
+       id="path37" />
+    <path
+       style="fill:#545a60;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 349.91196,1120.5721 75,-60 v 120 z"
+       id="path38" />
+  </g>
+  <rect
+     style="fill:none;fill-opacity:1;stroke:#707070;stroke-width:33.3333;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+     id="rect15"
+     width="6098.3203"
+     height="4087.6765"
+     x="16.666651"
+     y="16.666651"
+     ry="38.20446" />
+  <g
+     id="g44"
+     transform="translate(433.97006,2021.3458)"
+     inkscape:export-filename="ESCLab_Logo_dark.png"
+     inkscape:export-xdpi="44.173912"
+     inkscape:export-ydpi="44.173912">
+    <path
+       id="path41"
+       inkscape:label="Stacked esc monogram"
+       fill="#C5050C"
+       fill-rule="evenodd"
+       d="M 513.97706,1060.9793 C 426.9929,1056.7285 362.1287,1015.1454 340.77625,949.95646 311.57161,860.81737 378.46282,773.96112 492.32942,753.14003 c 67.05849,-12.26043 128.587,-3.32586 171.21318,24.86527 21.75587,14.38585 23.08425,19.71903 7.92106,31.93027 -19.56159,15.76343 -32.05819,18.16434 -66.4681,12.78195 -71.34866,-11.16821 -106.07345,-6.98628 -137.71836,16.5998 -35.36438,26.35109 -46.80811,65.05118 -29.51951,99.81532 24.80622,49.86829 106.162,68.20976 181.16124,40.83532 38.46393,-14.0316 72.19489,-48.83511 85.50819,-88.19446 10.24327,-30.32638 10.38103,-72.91319 0.30504,-99.72675 -14.44489,-38.45409 -42.4097,-63.14224 -88.42079,-78.06928 -14.01192,-4.546 -33.28816,-8.96408 -84.6226,-19.40415 C 473.43694,682.736 446.08219,675.76939 427.34714,667.98607 380.87359,648.7 348.51036,620.17431 330.84785,582.93052 313.45102,546.26729 318.85309,497.4125 344.7417,457.34468 394.21641,380.76122 496.18664,332.87074 609.42349,333.03801 c 41.54379,0.059 68.18023,5.2348 94.23612,18.28242 61.61706,30.86757 76.01275,100.61234 30.23782,146.52502 -22.47418,22.54307 -50.38981,34.81335 -90.51666,39.78246 -15.29111,1.88925 -190.54845,2.30252 -194.00224,0.45264 -2.72563,-1.4563 -4.77232,-6.79933 -4.76248,-12.43756 0.0196,-11.9062 21.39181,-34.72478 41.73075,-44.57447 14.18905,-6.85836 14.23825,-6.8682 89.44412,-6.88788 74.04478,-0.0196 77.22305,-0.22632 87.99767,-5.54967 27.63027,-13.64785 26.36092,-47.80192 -2.30252,-62.07953 -26.16413,-13.04763 -91.59905,-10.98126 -138.65315,4.36888 -117.66477,38.39505 -144.38977,137.98405 -49.19919,183.3457 21.58861,10.28263 44.03328,16.23573 99.87435,26.49868 97.03064,17.82978 135.16001,30.3559 168.83193,55.46716 37.73578,28.1321 59.01935,69.4791 67.45209,131.04696 2.06636,15.0943 1.82037,55.50652 -0.42312,67.40288 -12.67371,67.39305 -59.68845,124.9266 -127.47508,156.0007 -46.64084,21.3919 -111.33777,33.0619 -167.91684,30.2969 z"
+       style="fill:url(#linearGradient47);stroke-width:0.983984"
+       inkscape:export-filename="ESCLab_Logo.png"
+       inkscape:export-xdpi="44.173912"
+       inkscape:export-ydpi="44.173912" />
+    <text
+       xml:space="preserve"
+       style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:728.539px;line-height:0.95;font-family:'Red Hat Display';-inkscape-font-specification:'Red Hat Display';letter-spacing:5.12925px;writing-mode:lr-tb;direction:ltr;fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:34.195;stroke-dasharray:none;stroke-opacity:1"
+       x="989.40826"
+       y="954.38391"
+       id="text41"><tspan
+         sodipodi:role="line"
+         id="tspan41"
+         x="989.40826"
+         y="954.38391"
+         style="line-height:0.95;letter-spacing:5.12925px;fill:#ffffff;fill-opacity:1;stroke:#ffffff;stroke-width:34.195;stroke-dasharray:none;stroke-opacity:1">ESCLab</tspan></text>
+    <rect
+       style="fill:#545a5e;fill-opacity:0;stroke:none;stroke-width:33.3333;stroke-dasharray:none;stroke-opacity:1"
+       id="rect41"
+       width="3802.4836"
+       height="1216.4458"
+       x="43.491924"
+       y="87.182159"
+       ry="0" />
+    <path
+       style="fill:none;fill-opacity:1;stroke:#ffffff;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+       id="path42"
+       width="618.69952"
+       height="844.69952"
+       x="260.63321"
+       y="274.85941"
+       ry="46.294537"
+       clip-path="url(#clipath_lpe_path-effect45)"
+       sodipodi:type="rect"
+       inkscape:path-effect="#path-effect45"
+       d="M 306.92775,274.85941 H 833.0382 c 25.64717,0 46.29453,20.64736 46.29453,46.29453 v 752.11046 c 0,25.6472 -20.64736,46.2945 -46.29453,46.2945 H 306.92775 c -25.64718,0 -46.29454,-20.6473 -46.29454,-46.2945 V 321.15394 c 0,-25.64717 20.64736,-46.29453 46.29454,-46.29453 z" />
+    <path
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 789.11002,275.57211 -75,-60 v 120 z"
+       id="path43" />
+    <path
+       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 349.91196,1120.5721 75,-60 v 120 z"
+       id="path44" />
+  </g>
+  <g
+     id="g49"
+     inkscape:export-filename="ESCLab_Logo_vert.png"
+     inkscape:export-xdpi="44.173912"
+     inkscape:export-ydpi="44.173912">
+    <text
+       xml:space="preserve"
+       style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:177.801px;line-height:0.95;font-family:'Red Hat Display';-inkscape-font-specification:'Red Hat Display';letter-spacing:1.2518px;writing-mode:lr-tb;direction:ltr;fill:#545a5e;fill-opacity:1;stroke:#535a5f;stroke-width:8.34532;stroke-dasharray:none;stroke-opacity:1"
+       x="4983.8003"
+       y="1903.1144"
+       id="text11"><tspan
+         sodipodi:role="line"
+         id="tspan11"
+         x="4983.8003"
+         y="1903.1144"
+         style="line-height:0.95;letter-spacing:1.2518px;fill:#545a5e;fill-opacity:1;stroke:#535a5f;stroke-width:8.34532;stroke-dasharray:none;stroke-opacity:1">ESCLab</tspan></text>
+    <rect
+       style="fill:#545a5e;fill-opacity:0;stroke:none;stroke-width:33.3333;stroke-dasharray:none;stroke-opacity:1"
+       id="rect11"
+       width="898.98077"
+       height="1291.4478"
+       x="4849.9824"
+       y="720.31976"
+       ry="0" />
+    <path
+       id="monogram-2"
+       inkscape:label="Stacked esc monogram"
+       fill="#C5050C"
+       fill-rule="evenodd"
+       d="m 5249.9568,1630.5336 c -86.9842,-4.2508 -151.8484,-45.8339 -173.2009,-111.0228 -29.2046,-89.1391 37.6866,-175.9954 151.5532,-196.8165 67.0585,-12.2604 128.587,-3.3258 171.2132,24.8653 21.7559,14.3858 23.0842,19.719 7.9211,31.9303 -19.5616,15.7634 -32.0582,18.1643 -66.4681,12.7819 -71.3487,-11.1682 -106.0735,-6.9863 -137.7184,16.5998 -35.3644,26.3511 -46.8081,65.0512 -29.5195,99.8153 24.8062,49.8683 106.162,68.2098 181.1612,40.8354 38.464,-14.0316 72.1949,-48.8352 85.5082,-88.1945 10.2433,-30.3264 10.381,-72.9132 0.3051,-99.7268 -14.4449,-38.454 -42.4097,-63.1422 -88.4208,-78.0692 -14.012,-4.546 -33.2882,-8.9641 -84.6226,-19.4042 -58.2519,-11.8373 -85.6066,-18.8039 -104.3417,-26.5872 -46.4735,-19.2861 -78.8367,-47.8118 -96.4993,-85.0556 -17.3968,-36.6632 -11.9947,-85.518 13.8939,-125.5859 49.4747,-76.58339 151.4449,-124.47387 264.6818,-124.3066 41.5438,0.059 68.1802,5.2348 94.2361,18.28242 61.6171,30.86757 76.0128,100.61228 30.2378,146.52498 -22.4742,22.5431 -50.3898,34.8134 -90.5166,39.7825 -15.2911,1.8892 -190.5485,2.3025 -194.0023,0.4526 -2.7256,-1.4563 -4.7723,-6.7993 -4.7625,-12.4375 0.02,-11.9062 21.3919,-34.7248 41.7308,-44.5745 14.1891,-6.8584 14.2382,-6.8682 89.4441,-6.8879 74.0448,-0.02 77.2231,-0.2263 87.9977,-5.5497 27.6303,-13.6478 26.3609,-47.80186 -2.3025,-62.07947 -26.1642,-13.04763 -91.5991,-10.98126 -138.6532,4.36888 -117.6647,38.39499 -144.3898,137.98399 -49.1992,183.34569 21.5886,10.2826 44.0333,16.2357 99.8744,26.4987 97.0306,17.8298 135.16,30.3559 168.8319,55.4672 37.7358,28.1321 59.0194,69.4791 67.4521,131.0469 2.0664,15.0943 1.8204,55.5065 -0.4231,67.4029 -12.6737,67.393 -59.6885,124.9266 -127.4751,156.0007 -46.6408,21.3919 -111.3378,33.0619 -167.9168,30.2969 z"
+       style="fill:url(#linearGradient49);stroke-width:0.983984"
+       inkscape:export-filename="ESCLab_Logo.png"
+       inkscape:export-xdpi="44.173912"
+       inkscape:export-ydpi="44.173912" />
+    <path
+       style="fill:none;fill-opacity:1;stroke:#545a60;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+       id="rect19-7"
+       width="618.69952"
+       height="844.69952"
+       x="260.63321"
+       y="274.85941"
+       ry="46.294537"
+       clip-path="url(#clipath_lpe_path-effect40-1)"
+       sodipodi:type="rect"
+       inkscape:path-effect="#path-effect40-1"
+       d="M 306.92775,274.85941 H 833.0382 c 25.64717,0 46.29453,20.64736 46.29453,46.29453 v 752.11046 c 0,25.6472 -20.64736,46.2945 -46.29453,46.2945 H 306.92775 c -25.64718,0 -46.29454,-20.6473 -46.29454,-46.2945 V 321.15394 c 0,-25.64717 20.64736,-46.29453 46.29454,-46.29453 z"
+       transform="translate(4735.9797,569.55429)" />
+    <path
+       style="fill:#545a60;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 5525.0897,845.1264 -75,-60 v 120 z"
+       id="path37-9" />
+    <path
+       style="fill:#545a60;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 5085.8917,1690.1264 75,-60 v 120 z"
+       id="path38-5" />
+  </g>
+  <g
+     id="g52"
+     transform="translate(0,1542.4536)"
+     inkscape:export-filename="g52.png"
+     inkscape:export-xdpi="44.173912"
+     inkscape:export-ydpi="44.173912">
+    <text
+       xml:space="preserve"
+       style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:177.801px;line-height:0.95;font-family:'Red Hat Display';-inkscape-font-specification:'Red Hat Display';letter-spacing:1.2518px;writing-mode:lr-tb;direction:ltr;fill:#545a5e;fill-opacity:1;stroke:#535a5f;stroke-width:8.34532;stroke-dasharray:none;stroke-opacity:1"
+       x="4983.8003"
+       y="1903.1144"
+       id="text49"><tspan
+         sodipodi:role="line"
+         id="tspan49"
+         x="4983.8003"
+         y="1903.1144"
+         style="line-height:0.95;letter-spacing:1.2518px;fill:#545a5e;fill-opacity:1;stroke:#535a5f;stroke-width:8.34532;stroke-dasharray:none;stroke-opacity:1">ESCLab</tspan></text>
+    <rect
+       style="fill:#545a5e;fill-opacity:0;stroke:none;stroke-width:33.3333;stroke-dasharray:none;stroke-opacity:1"
+       id="rect49"
+       width="898.98077"
+       height="1291.4478"
+       x="4849.9824"
+       y="720.31976"
+       ry="0" />
+    <path
+       id="path49"
+       inkscape:label="Stacked esc monogram"
+       fill="#C5050C"
+       fill-rule="evenodd"
+       d="m 5249.9568,1630.5336 c -86.9842,-4.2508 -151.8484,-45.8339 -173.2009,-111.0228 -29.2046,-89.1391 37.6866,-175.9954 151.5532,-196.8165 67.0585,-12.2604 128.587,-3.3258 171.2132,24.8653 21.7559,14.3858 23.0842,19.719 7.9211,31.9303 -19.5616,15.7634 -32.0582,18.1643 -66.4681,12.7819 -71.3487,-11.1682 -106.0735,-6.9863 -137.7184,16.5998 -35.3644,26.3511 -46.8081,65.0512 -29.5195,99.8153 24.8062,49.8683 106.162,68.2098 181.1612,40.8354 38.464,-14.0316 72.1949,-48.8352 85.5082,-88.1945 10.2433,-30.3264 10.381,-72.9132 0.3051,-99.7268 -14.4449,-38.454 -42.4097,-63.1422 -88.4208,-78.0692 -14.012,-4.546 -33.2882,-8.9641 -84.6226,-19.4042 -58.2519,-11.8373 -85.6066,-18.8039 -104.3417,-26.5872 -46.4735,-19.2861 -78.8367,-47.8118 -96.4993,-85.0556 -17.3968,-36.6632 -11.9947,-85.518 13.8939,-125.5859 49.4747,-76.58339 151.4449,-124.47387 264.6818,-124.3066 41.5438,0.059 68.1802,5.2348 94.2361,18.28242 61.6171,30.86757 76.0128,100.61228 30.2378,146.52498 -22.4742,22.5431 -50.3898,34.8134 -90.5166,39.7825 -15.2911,1.8892 -190.5485,2.3025 -194.0023,0.4526 -2.7256,-1.4563 -4.7723,-6.7993 -4.7625,-12.4375 0.02,-11.9062 21.3919,-34.7248 41.7308,-44.5745 14.1891,-6.8584 14.2382,-6.8682 89.4441,-6.8879 74.0448,-0.02 77.2231,-0.2263 87.9977,-5.5497 27.6303,-13.6478 26.3609,-47.80186 -2.3025,-62.07947 -26.1642,-13.04763 -91.5991,-10.98126 -138.6532,4.36888 -117.6647,38.39499 -144.3898,137.98399 -49.1992,183.34569 21.5886,10.2826 44.0333,16.2357 99.8744,26.4987 97.0306,17.8298 135.16,30.3559 168.8319,55.4672 37.7358,28.1321 59.0194,69.4791 67.4521,131.0469 2.0664,15.0943 1.8204,55.5065 -0.4231,67.4029 -12.6737,67.393 -59.6885,124.9266 -127.4751,156.0007 -46.6408,21.3919 -111.3378,33.0619 -167.9168,30.2969 z"
+       style="fill:#c5050c;stroke-width:0.983984;fill-opacity:1"
+       inkscape:export-filename="ESCLab_Logo.png"
+       inkscape:export-xdpi="44.173912"
+       inkscape:export-ydpi="44.173912" />
+    <path
+       style="fill:none;fill-opacity:1;stroke:#545a60;stroke-width:64.2667;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1"
+       id="path50"
+       width="618.69952"
+       height="844.69952"
+       x="260.63321"
+       y="274.85941"
+       ry="46.294537"
+       clip-path="url(#clipath_lpe_path-effect53)"
+       sodipodi:type="rect"
+       inkscape:path-effect="#path-effect53"
+       d="M 306.92775,274.85941 H 833.0382 c 25.64717,0 46.29453,20.64736 46.29453,46.29453 v 752.11046 c 0,25.6472 -20.64736,46.2945 -46.29453,46.2945 H 306.92775 c -25.64718,0 -46.29454,-20.6473 -46.29454,-46.2945 V 321.15394 c 0,-25.64717 20.64736,-46.29453 46.29454,-46.29453 z"
+       transform="translate(4735.9797,569.55429)" />
+    <path
+       style="fill:#545a60;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 5525.0897,845.1264 -75,-60 v 120 z"
+       id="path51" />
+    <path
+       style="fill:#545a60;fill-opacity:1;stroke:none;stroke-width:29.3333;stroke-linecap:square;stroke-dasharray:none;stroke-opacity:1"
+       d="m 5085.8917,1690.1264 75,-60 v 120 z"
+       id="path52" />
+  </g>
+</svg>
