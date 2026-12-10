@@ -1,3 +1,5 @@
+from importlib.resources import files
+
 import numpy as np
 import pyqtgraph as qtg
 from pyqtgraph.Qt import QtCore, QtWidgets, QtGui
@@ -181,7 +183,14 @@ class OnlinePlotter:
             return cls.main_window
 
         main_window = QtWidgets.QMainWindow()
-        main_window.setWindowTitle("ᴇꜱᴄʟᴀʙ ☀")
+        main_window.setWindowTitle("ESCLab")
+        
+        icon_resource = files("esclab.plotting").joinpath(
+            "assets", "ESCLab_Logo_ico.png"
+        )
+        pixmap = QtGui.QPixmap()
+        pixmap.loadFromData(icon_resource.read_bytes(), "PNG")
+        main_window.setWindowIcon(QtGui.QIcon(pixmap))
         tab_widget = QtWidgets.QTabWidget()
 
         controls_widget = QtWidgets.QWidget()

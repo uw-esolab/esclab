@@ -45,6 +45,9 @@ Issues = "https://github.com/esclab/esclab/issues"
 testpaths = ["tests"]
 addopts = "-v"
 
+[tool.setuptools.package-data]
+"esclab.plotting" = ["assets/*.png", "assets/*.svg"]
+
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
