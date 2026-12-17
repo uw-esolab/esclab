@@ -2,6 +2,7 @@ import copy
 from collections import deque
 from dataclasses import dataclass
 from functools import wraps
+from math import isfinite
 from weakref import WeakSet
 import numpy as np
 import sys
@@ -12,6 +13,7 @@ import os
 from esclab.plotting import OnlinePlotter, NetworkTopologyView
 
 _NOT_SET = object()
+_FLOAT_SCALAR_TYPES = (float, np.float64)
 _UNIT_PROFILE_BUCKETS = (
     ('presim_setup', 'not_applicable'),
     ('calculate', 'first_iteration'),
@@ -148,6 +150,42 @@ class Connection:
 
         self.n_iter += 1        
         return self.is_converged
+
+    def _update_input(self, destination):
+        source = self.source.v
+        old_value = self.source_last_value
+        # Special fast handler for float values, otherwise fall back to array valued case.
+        # Check whether both raw source values are finite Python floats or NumPy float64 scalars
+        # and iteration logging is disabled.
+        if (
+                self.log_n_iter <= 0        # iteration logging is disabled?
+                and type(source) in _FLOAT_SCALAR_TYPES
+                and type(old_value) in _FLOAT_SCALAR_TYPES
+                and isfinite(source) and isfinite(old_value)
+                ):
+            new_value = old_value + (source - old_value) * self.learn_rate
+            
+            if type(new_value) in _FLOAT_SCALAR_TYPES and isfinite(new_value):
+                self.err_abs = np.float64(abs(new_value - old_value))
+                # scale the relative error 
+                scale = np.float64(max(abs(old_value), abs(new_value), 1.e-19))
+                self.err_rel = self.err_abs / scale
+                converged = self.err_abs <= (self.tol_abs + self.tol_rel * scale)
+                self.is_converged = converged if type(converged) is np.bool_ else np.all(converged)
+                self.n_iter += 1
+                self.source_last_value = source
+                destination.v = new_value
+                return self.is_converged
+        elif np.any(np.isnan(source)):
+            return False
+        else:
+            new_value = self.compute_new_value()
+
+        converged = self.check_convergence(new_value)
+        source = self.source.v
+        self.source_last_value = source.copy() if isinstance(source, np.ndarray) else source
+        destination.v = new_value.copy() if isinstance(new_value, np.ndarray) else new_value
+        return converged
     
 # =========================================================================================   
 
@@ -248,17 +286,8 @@ class Component:
             self.v = initial_value
 
         def update_from_connection(self):
-            if not self.connection == None:
-                #check for nan
-                if not np.any(np.isnan(self.connection.source.v)):
-                    new_value = self.connection.compute_new_value()
-                    converged = self.connection.check_convergence(new_value)
-                    source = self.connection.source.v
-                    self.connection.source_last_value = source.copy() if isinstance(source, np.ndarray) else source
-                    self.v = new_value.copy() if isinstance(new_value, np.ndarray) else new_value
-                    return converged
-                else:
-                    return False
+            if self.connection is not None:
+                return self.connection._update_input(self)
     # ------------ end class Input -------------------------------------------
     # ------------------------------------------------------------------------
     class Output(__io_base):
@@ -2008,8 +2037,10 @@ class Model:
                 # Update connections first
                 for input in component.get_inputs(connected_only=True):
                     all_converged = all_converged & input.update_from_connection()
-                    max_abs_err = max(max_abs_err, np.max(input.connection.err_abs))
-                    max_rel_err = max(max_rel_err, np.max(input.connection.err_rel))
+                    err_abs = input.connection.err_abs
+                    err_rel = input.connection.err_rel
+                    max_abs_err = max(max_abs_err, np.max(err_abs) if isinstance(err_abs, np.ndarray) else err_abs)
+                    max_rel_err = max(max_rel_err, np.max(err_rel) if isinstance(err_rel, np.ndarray) else err_rel)
 
                 # Calculate
                 if profile_units:
