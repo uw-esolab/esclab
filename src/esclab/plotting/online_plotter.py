@@ -3,6 +3,7 @@ from importlib.resources import files
 import numpy as np
 import pyqtgraph as qtg
 from pyqtgraph.Qt import QtCore, QtWidgets, QtGui
+from pyqtgraph.graphicsItems.ScatterPlotItem import drawSymbol
 import time
 from matplotlib.axes._base import _process_plot_format
 from matplotlib.colors import is_color_like, to_rgba
@@ -96,33 +97,75 @@ class _SequenceSeriesItem:
         return self._series[-1]
 
 
-class _FillLegendSample(qtg.ItemSample):
-    """The default legend sample expects line options absent on FillBetweenItem."""
-
-    def paint(self, painter, *args):
-        painter.setPen(qtg.mkPen(None))
-        brush = self.item.brush() if self.item.isVisible() else qtg.mkBrush('#777777')
-        painter.setBrush(brush)
-        painter.drawRect(QtCore.QRectF(2, 5, 16, 10))
-
-
 class _SeriesGroup:
-    """Expose a group of realization lines as one legend sample."""
+    """Expose the artists represented by a single legend entry."""
 
-    def __init__(self, lines):
-        self.lines = lines
-        self.opts = lines[0].opts
+    def __init__(self, artists):
+        self.artists = artists
 
     def isVisible(self):
-        return any(line.isVisible() for line in self.lines)
+        return any(artist.isVisible() for artist in self.artists)
 
     def setVisible(self, visible):
-        for line in self.lines:
-            line.setVisible(visible)
+        for artist in self.artists:
+            artist.setVisible(visible)
+
+
+class _ArrayLegendSample(qtg.ItemSample):
+    """Draw and toggle the mean and realizations independently in one row."""
+
+    _SWATCH_WIDTH = 20
+
+    def __init__(self, realizations, mean, brush):
+        realization_group = _SeriesGroup(realizations)
+        groups = [mean, realization_group] if mean is not None else [realization_group]
+        super().__init__(_SeriesGroup(groups))
+        self.mean = mean
+        self.realizations = realization_group
+        self.brush = brush
+        self.setFixedWidth(self._SWATCH_WIDTH * len(groups))
+
+    def boundingRect(self):
+        return QtCore.QRectF(0, 0, self.width(), 20)
+
+    def paint(self, painter, *args):
+        if self.mean is not None:
+            painter.save()
+            if not self.mean.isVisible():
+                painter.setOpacity(painter.opacity() * 0.4)
+            opts = self.mean.opts
+            painter.setPen(qtg.mkPen(opts['pen']))
+            painter.drawLine(1, 10, 19, 10)
+            if opts['symbol'] is not None:
+                painter.translate(10, 10)
+                drawSymbol(painter, opts['symbol'], opts['symbolSize'],
+                           opts['symbolPen'], opts['symbolBrush'])
+            painter.restore()
+        painter.save()
+        if not self.realizations.isVisible():
+            painter.setOpacity(painter.opacity() * 0.4)
+        painter.setPen(qtg.mkPen(None))
+        painter.setBrush(self.brush)
+        painter.drawRect(QtCore.QRectF(self.width() - 18, 5, 16, 10))
+        painter.restore()
+
+    def mouseClickEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            artist = self.realizations
+            if self.mean is not None and event.pos().x() < self._SWATCH_WIDTH:
+                artist = self.mean
+            artist.setVisible(not artist.isVisible())
+            self.update()
+            self.sigClicked.emit(self.item)
+        event.accept()
 
 
 class _ToggleLegend(qtg.LegendItem):
     """Give labels the same visibility toggle as their clickable swatches."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.all_items_enabled = True
 
     def addItem(self, item, name):
         super().addItem(item, name)
@@ -130,13 +173,23 @@ class _ToggleLegend(qtg.LegendItem):
         label.setAcceptedMouseButtons(QtCore.Qt.LeftButton)
         label.item.setAcceptedMouseButtons(QtCore.Qt.NoButton)
         label.setCursor(QtCore.Qt.PointingHandCursor)
-        label.mouseClickEvent = sample.mouseClickEvent
+        sample.setCursor(QtCore.Qt.PointingHandCursor)
+        # The label toggles everything in the row.
+        label.mouseClickEvent = lambda event: qtg.ItemSample.mouseClickEvent(sample, event)
 
-        def update_label(_item=None):
-            label.setOpacity(1.0 if sample.item.isVisible() else 0.4)
+        sample.sigClicked.connect(lambda _item: self._update_label(sample, label))
+        self._update_label(sample, label)
 
-        sample.sigClicked.connect(update_label)
-        update_label()
+    @staticmethod
+    def _update_label(sample, label):
+        label.setOpacity(1.0 if sample.item.isVisible() else 0.4)
+
+    def toggle_all_items(self):
+        self.all_items_enabled = not self.all_items_enabled
+        for sample, label in self.items:
+            sample.item.setVisible(self.all_items_enabled)
+            sample.update()
+            self._update_label(sample, label)
 
 
 class OnlinePlotter:
@@ -780,12 +833,13 @@ class OnlinePlotter:
     def _add_axis_controls(self):
         self._axis_color_buttons = {}
         self._axis_grid_buttons = {}
+        self._axis_legend_buttons = {}
         for name, column, label in (('left', 0, 'y1'), ('right', 2, 'y2')):
             if name == 'right' and self.y2_items is None:
                 continue
             corner = qtg.GraphicsWidget()
-            corner.setMinimumSize(54, 18)
-            corner.setMaximumSize(54, 18)
+            corner.setMinimumSize(72, 18)
+            corner.setMaximumSize(72, 18)
             button = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
                                     width=18, parentItem=corner)
             button.setCursor(QtCore.Qt.PointingHandCursor)
@@ -801,6 +855,13 @@ class OnlinePlotter:
             toggle.setCursor(QtCore.Qt.PointingHandCursor)
             toggle.clicked.connect(lambda item, axis=name: self._toggle_axis_grid(axis))
             self._axis_grid_buttons[name] = toggle
+            legend = self.legend_y1 if name == 'left' else self.legend_y2
+            button = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
+                                    width=18, parentItem=corner)
+            button.setPos(54, 0)
+            button.setCursor(QtCore.Qt.PointingHandCursor)
+            button.clicked.connect(lambda item, legend=legend: self._toggle_axis_legend(legend))
+            self._axis_legend_buttons[name] = button
 
         corner = qtg.GraphicsWidget()
         corner.setMinimumSize(36, 18)
@@ -839,6 +900,29 @@ class OnlinePlotter:
             for end, inner in ((-5, -3), (4, 2)):
                 painter.drawLine(end, 0, inner, -2)
                 painter.drawLine(end, 0, inner, 2)
+            painter.end()
+            button.setPixmap(icon)
+
+    def _toggle_axis_legend(self, legend):
+        legend.toggle_all_items()
+        self._update_axis_legend_buttons()
+
+    def _update_axis_legend_buttons(self):
+        for name, button in self._axis_legend_buttons.items():
+            legend, label = ((self.legend_y1, 'y1') if name == 'left'
+                             else (self.legend_y2, 'y2'))
+            enabled = legend.all_items_enabled
+            button.setToolTip(f'{"Hide" if enabled else "Show"} all {label} series')
+            icon = QtGui.QPixmap(18, 18)
+            icon.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(icon)
+            color = QtGui.QColor(self._axis_colors[name])
+            painter.setPen(color if enabled else QtGui.QColor('#808080'))
+            if enabled:
+                color.setAlphaF(0.35)
+                painter.setBrush(color)
+            painter.drawRect(3, 4, 11, 9)
+            painter.drawLine(5, 8, 12, 8)
             painter.end()
             button.setPixmap(icon)
 
@@ -891,6 +975,7 @@ class OnlinePlotter:
             button.setPixmap(swatch)
         self._update_axis_grid_buttons()
         self._update_axis_fit_buttons()
+        self._update_axis_legend_buttons()
 
     @classmethod
     def adjust_font_size(cls, delta):
@@ -1151,26 +1236,36 @@ class OnlinePlotter:
             target = self.ax1 if axis == 0 else self.ax2
             legend = self.legend_y1 if axis == 0 else self.legend_y2
             color = self._line_options[index]['symbolBrush'].color()
+            # The initial legend entry can be toggled before the first array is drawn.
+            visible = mean_line.isVisible()
+            mode = config['mode']
+            show_mean = config['show_mean']
+            group_members = show_mean or mode == 'spaghetti'
+            member_color = QtGui.QColor(color)
+            if mode == 'spaghetti':
+                member_color.setAlphaF(config['spaghetti_alpha'])
+            brush = qtg.mkBrush(member_color)
+            realizations = []
+            label = item.name
+            legend.removeItem(mean_line)
             members = config['indices']
             if members is None:
-                members = list(range(values.shape[1])) if config['mode'] == 'spaghetti' else []
+                members = range(values.shape[1]) if mode == 'spaghetti' else ()
             member_lines = []
             for member in members:
-                options = dict(self._line_options[index])
-                if config['mode'] == 'spaghetti':
-                    member_color = QtGui.QColor(color)
-                    member_color.setAlphaF(config['spaghetti_alpha'])
+                options = self._line_options[index]
+                if mode == 'spaghetti':
                     options = dict(pen=qtg.mkPen(member_color, width=config['spaghetti_width']))
                 line = qtg.PlotDataItem([], [], **options)
                 target.addItem(line)
-                if config['mode'] != 'spaghetti':
+                line.setVisible(visible)
+                if group_members:
+                    realizations.append(line)
+                else:
                     legend.addItem(line, f'{item.name}[{member}]')
                 member_lines.append((member, line))
-            if config['mode'] == 'spaghetti' and member_lines:
-                group = _SeriesGroup([line for _, line in member_lines])
-                legend.addItem(qtg.ItemSample(group), f'{item.name} realizations')
             bounds = None
-            if config['mode'] == 'fill_between':
+            if mode == 'fill_between':
                 # PlotDataItem skips updating its curve when pen=None, leaving
                 # FillBetweenItem with an empty path. PlotCurveItem retains
                 # boundary geometry even when its outline is not drawn.
@@ -1180,21 +1275,28 @@ class OnlinePlotter:
                 target.addItem(upper)
                 fill_color = QtGui.QColor(color)
                 fill_color.setAlphaF(config['fill_alpha'])
-                fill = qtg.FillBetweenItem(lower, upper, brush=qtg.mkBrush(fill_color))
+                brush = qtg.mkBrush(fill_color)
+                fill = qtg.FillBetweenItem(lower, upper, brush=brush)
                 fill.setZValue(-10)
                 target.addItem(fill)
-                low, high = config['percentiles']
-                legend.addItem(_FillLegendSample(fill), f'{item.name} ({low:g}–{high:g}%)')
                 bounds = (lower, upper, fill)
-            legend.removeItem(mean_line)
-            if config['show_mean']:
-                legend.addItem(mean_line, f'{item.name} mean')
+                for artist in bounds:
+                    artist.setVisible(visible)
+                realizations.extend(bounds)
+            mean_line.setVisible(visible and show_mean)
+            if show_mean:
                 mean_line.setZValue(10)
                 if config['mean_width'] is not None:
                     pen = qtg.mkPen(mean_line.opts['pen'])
                     pen.setWidthF(config['mean_width'])
                     mean_line.setPen(pen)
-            mean_line.setVisible(config['show_mean'])
+            elif mode == 'fill_between':
+                low, high = config['percentiles']
+                label = f'{item.name} ({low:g}–{high:g}%)'
+            elif mode == 'spaghetti':
+                label = f'{item.name} realizations'
+            if realizations:
+                legend.addItem(_ArrayLegendSample(realizations, mean_line if show_mean else None, brush), label)
             self._array_artists[index] = (member_lines, bounds)
             self.apply_font_size()
         member_lines, bounds = self._array_artists[index]
