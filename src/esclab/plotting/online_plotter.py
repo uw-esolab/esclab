@@ -245,6 +245,10 @@ class OnlinePlotter:
         pixmap.loadFromData(icon_resource.read_bytes(), "PNG")
         main_window.setWindowIcon(QtGui.QIcon(pixmap))
         tab_widget = QtWidgets.QTabWidget()
+        selected_tab_color = tab_widget.palette().color(QtGui.QPalette.Button).darker(115)
+        tab_widget.setStyleSheet(
+            f"QTabBar::tab:selected {{ background-color: {selected_tab_color.name()}; }}"
+        )
 
         controls_widget = QtWidgets.QWidget()
         controls_layout = QtWidgets.QHBoxLayout(controls_widget)
@@ -1075,6 +1079,7 @@ class OnlinePlotter:
         self.y2_data = [np.empty(cap, dtype=float) for _ in self.y2_items] if self.y2_items is not None else []
         self.conv_data = np.empty(cap, dtype=float)
         self.iter_data = np.empty(cap, dtype=float)
+        self.iter_count_data = np.empty(cap, dtype=float)
         self._step_timesteps = np.empty(cap, dtype=float)
         self._signal_shapes = [None] * (len(self.y1_items) + len(self.y2_items or []))
 
@@ -1095,6 +1100,7 @@ class OnlinePlotter:
             self.y2_data = [_grow(a) for a in self.y2_data]
         self.conv_data = _grow(self.conv_data)
         self.iter_data = _grow(self.iter_data)
+        self.iter_count_data = _grow(self.iter_count_data)
         self._step_timesteps = _grow(self._step_timesteps)
         self._capacity = new_cap
 
@@ -1115,7 +1121,7 @@ class OnlinePlotter:
             self._tooltip_vline.hide()
             self.__refresh_plot()
 
-    def log_step(self, time, conv_fraction=0.0, iter_fraction=0.0, timestep=None):
+    def log_step(self, time, conv_fraction=0.0, iter_fraction=0.0, timestep=None, *, iteration_count=None):
         """Buffer a step with time and timestep supplied in seconds."""
         values = []
         items = self.y1_items + (self.y2_items or [])
@@ -1141,6 +1147,7 @@ class OnlinePlotter:
         self.x_data[idx] = time / self._seconds_per_time_unit
         self.conv_data[idx] = conv_fraction
         self.iter_data[idx] = iter_fraction
+        self.iter_count_data[idx] = np.nan if iteration_count is None else iteration_count
         self._step_timesteps[idx] = timestep / self._seconds_per_time_unit
 
         for j, value in enumerate(values):
@@ -1439,7 +1446,9 @@ class OnlinePlotter:
         self._tooltip_last_idx = idx
 
         if in_conv or in_iter:
-            text = f"time | {t:.6g} {self.time_units}\nConv failures: {self.conv_data[idx]:.1%}\nIter fraction: {self.iter_data[idx]:.1%}"
+            count = self.iter_count_data[idx]
+            count_text = f"{count:.0f}" if np.isfinite(count) else "N/A"
+            text = f"time | {t:.6g} {self.time_units}\nConv failures: {self.conv_data[idx]:.1%}\nIterations: {count_text}"
         else:
             lines = [f"time | {t:.6g} {self.time_units}"]
             display_items = self.y1_items + (self.y2_items if self.y2_items is not None else [])

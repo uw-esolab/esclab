@@ -2101,9 +2101,12 @@ class Model:
             if profile_units:
                 self._profile_display_call(
                     ('plotter', index), plotter.log_step,
-                    self.time, conv_fraction, iter_fraction, timestep=timestep)
+                    self.time, conv_fraction, iter_fraction, timestep=timestep,
+                    iteration_count=self.iteration + 1)
             else:
-                plotter.log_step(self.time, conv_fraction, iter_fraction, timestep=timestep)
+                plotter.log_step(
+                    self.time, conv_fraction, iter_fraction, timestep=timestep,
+                    iteration_count=self.iteration + 1)
 
         # Keep Qt tabs responsive without letting GUI activity dominate step time.
         if profile_units:

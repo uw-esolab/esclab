@@ -63,7 +63,8 @@ def test_rendering_ranges_strips_and_tooltips_use_selected_units(show_live):
     try:
         plotter.preallocate(timestep=1800)
         for time in (3600, 7200, 10800):
-            plotter.log_step(time, conv_fraction=0.25, iter_fraction=0.5)
+            plotter.log_step(time, conv_fraction=0.25, iter_fraction=0.5,
+                             iteration_count=25)
         if not show_live:
             plotter._finalize()
         OnlinePlotter.app.processEvents()
@@ -94,6 +95,9 @@ def test_rendering_ranges_strips_and_tooltips_use_selected_units(show_live):
             scene_pos = axis.vb.mapViewToScene(QtCore.QPointF(2, 0.5))
             plotter._on_strip_mouse_move((scene_pos,))
             assert plotter._tip_label.text().startswith("time | 2 hr\n")
+            if axis in (plotter.ax_conv, plotter.ax_iter):
+                assert "Iterations: 25" in plotter._tip_label.text()
+                assert "Iter fraction" not in plotter._tip_label.text()
             assert plotter._tooltip_vline.value() == pytest.approx(2)
     finally:
         if hasattr(plotter, "win"):
