@@ -2,7 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from heapq import heappop, heappush
+from fractions import Fraction
 
 
 @dataclass(frozen=True)
@@ -11,9 +11,6 @@ class ExecutionPlan:
     sccs: tuple   # Components within each group are in execution order.
     backward_pairs: tuple
     backward_signals: int
-    greedy_choices: int
-    tied_choices: int
-    pair_moves: tuple = ()  # (first, second, signed displacement, weight saved)
 
 
 def _tarjan(adjacency):
@@ -66,137 +63,73 @@ def _tarjan(adjacency):
     return reversed(groups)
 
 
-def _eades(group, adjacency, weighted):
-    """Eades, Lin and Smyth (1993), with optional connection multiplicities.
+def _order_group(group, graph):
+    """Apply the Gundersen-Hertzberg rule until no cyclic subgroup remains.
 
-    Strip sinks to the right and sources to the left. When cycles remain,
-    maximize outgoing minus incoming weight, breaking ties by registration.
-    Scan remaining scores only for those greedy choices.
+    See Lien & Hertzberg (1990), equation 1, doi:10.4173/mic.1990.1.2.
+    Each tear puts one component first within its current SCC. Work on an
+    explicit stack so neither long chains nor nested tears require recursion.
     """
-    remaining = dict.fromkeys(sorted(group))
-    incoming = {v: {} for v in group}
-    outgoing = {v: {} for v in group}
-    for u in group:
-        for v, count in adjacency[u].items():
-            if v in remaining and v != u:  # Self-loops are unavoidable tears.
-                outgoing[u][v] = incoming[v][u] = count if weighted else 1
+    pending = [group]
+    while pending:
+        part = pending.pop()
+        if len(part) == 1:
+            yield part[0]
+            continue
 
-    score = {u: sum(outgoing[u].values()) - sum(incoming[u].values()) for u in group}
-    # A nontrivial SCC initially has no sources or sinks. Queue each transition
-    # to zero degree once. An isolated vertex may end up in both heaps.
-    sources, sinks = [], []
-    left, right = [], []
-    choices = ties = 0
+        active = set(part)
+        incoming = Counter()
+        outgoing = Counter()
+        for src in part:
+            for dst, weight in graph[src].items():
+                if dst in active:
+                    incoming[dst] += weight
+                    outgoing[src] += weight
 
-    def remove(u):
-        del remaining[u]
-        for v, weight in outgoing[u].items():
-            del incoming[v][u]
-            score[v] += weight
-            if not incoming[v]:
-                heappush(sources, v)
-        for v, weight in incoming[u].items():
-            del outgoing[v][u]
-            score[v] -= weight
-            if not outgoing[v]:
-                heappush(sinks, v)
+        # Every member has an internal predecessor. Compare exact ratios,
+        # breaking ties in favor of the earliest registered component.
+        pivot = max(part, key=lambda v: (Fraction(outgoing[v], incoming[v]), -v))
+        yield pivot
 
-    while remaining:
-        for heap, side in ((sinks, right), (sources, left)):
-            while heap:
-                u = heappop(heap)
-                if u in remaining:
-                    side.append(u)
-                    remove(u)
-        if remaining:
-            u = max(remaining, key=score.__getitem__)
-            choices += 1
-            ties += any(v != u and score[v] == score[u] for v in remaining)
-            left.append(u)
-            remove(u)
-
-    return left + right[::-1], choices, ties
+        # Recompute SCCs on the remainder, preserving registration indices
+        # for traversal and keeping each newly discovered subgroup together.
+        remaining = sorted(active - {pivot})
+        local = {node: i for i, node in enumerate(remaining)}
+        adjacency = [[local[w] for w in graph[v] if w in local] for v in remaining]
+        children = [[remaining[i] for i in child] for child in _tarjan(adjacency)]
+        pending.extend(reversed(children))
 
 
-def _improve_pairs(order, adjacency, weighted, limit):
-    """Relocate adjacent pairs within one SCC, preserving their internal order.
+def plan_execution(components, connections):
+    """Build a static order from one (source, destination) pair per input.
 
-    Crossing a third node flips only its edges to and from the pair. Accumulate
-    the net reduction while sliding the pair in either direction. Each scan is
-    quadratic in group size. Prefer the greatest reduction, then shortest move,
-    then the first pair and leftward direction. Never accept a neutral move.
+    Parallel inputs contribute individually. Self-loops always read an older
+    value, so include them in feedback diagnostics but omit them from ranking.
     """
-    moves = []
-    for _ in range(limit):
-        best = (0, 0)
-        for start in range(len(order) - 1):
-            a, b = order[start:start + 2]
-            for direction in (-1, 1):
-                gain = 0
-                dest = start + direction
-                while 0 <= dest < len(order) - 1:
-                    other = order[dest if direction < 0 else dest + 1]
-                    # Moving right removes backward edges from other to the pair.
-                    for node in (a, b):
-                        before = adjacency[other].get(node, 0)
-                        after = adjacency[node].get(other, 0)
-                        if not weighted:
-                            before, after = bool(before), bool(after)
-                        gain += direction * (before - after)
-                    key = (gain, -abs(dest - start))
-                    if key > best:
-                        best = key
-                        source, target = start, dest
-                    dest += direction
-        if best[0] == 0:
-            break
-        pair = order[source:source + 2]
-        del order[source:source + 2]
-        order[target:target] = pair
-        moves.append((*pair, target - source, best[0]))
-    return moves
-
-
-def plan_execution(components, connections, *, weighted=True, pair_limit=0):
-    """Order registered components given one (source, destination) pair per input.
-
-    Nodes must be distinct and hashable. The result depends on registration
-    order and the connection multiset only. Count actual signals in diagnostics
-    even when using unit weights for the greedy choices. Set pair_limit to the
-    maximum number of improving relocations per SCC (disabled by default).
-    """
-    if not isinstance(pair_limit, int) or pair_limit < 0:
-        raise ValueError("pair_limit must be a nonnegative integer")
     nodes = tuple(components)
     rank = {node: i for i, node in enumerate(nodes)}
     if len(rank) != len(nodes):
         raise ValueError("Duplicate component registration")
-    counts = [Counter() for _ in nodes]
+    counts = Counter()
     for src, dst in connections:
         if src not in rank or dst not in rank:
             raise ValueError("Unregistered connection endpoint")
-        counts[rank[src]][rank[dst]] += 1
-    adjacency = [dict(sorted(row.items(), reverse=True)) for row in counts]
+        counts[rank[src], rank[dst]] += 1
 
-    groups = []
-    choices = ties = 0
-    moves = []
-    for group in _tarjan(adjacency):
-        if len(group) > 1:
-            group, n, t = _eades(group, adjacency, weighted)
-            choices += n
-            ties += t
-            for a, b, shift, gain in _improve_pairs(group, adjacency, weighted, pair_limit):
-                moves.append((nodes[a], nodes[b], shift, gain))
-        groups.append(tuple(nodes[i] for i in group))
+    edges = sorted(counts.items())
+    graph = [{} for _ in nodes]
+    for (i, j), weight in edges:
+        if i != j:
+            graph[i][j] = weight
 
+    groups = tuple(tuple(nodes[i] for i in _order_group(group, graph))
+                   for group in _tarjan(graph))
     order = tuple(node for group in groups for node in group)
     position = {node: i for i, node in enumerate(order)}
     backward = []
     signals = 0
-    for i, row in enumerate(adjacency):
-        for j, count in row.items():
-            if position[nodes[i]] >= position[nodes[j]]:
-                backward.append((nodes[i], nodes[j]))
-                signals += count
-    return ExecutionPlan(order, tuple(groups), tuple(backward), signals, choices, ties, tuple(moves))
+    for (i, j), weight in edges:
+        if position[nodes[i]] >= position[nodes[j]]:
+            backward.append((nodes[i], nodes[j]))
+            signals += weight
+    return ExecutionPlan(order, groups, tuple(backward), signals)

@@ -72,6 +72,38 @@ To create a new model, prepare one or more component files that contain instance
 
 Templates and examples for *Components* and *Models* are provided in their respective folders. 
 
+### Component execution order
+
+At the first step, ESCLab builds a fixed order for successive substitution from
+the connected inputs. Each ordinary pass visits every component once. No
+ordering settings are needed. Changes to connections or model attribute names
+can affect the order and therefore the convergence history.
+
+1. Tarjan's algorithm groups mutually dependent components into strongly
+   connected components (SCCs). Upstream groups run first.
+2. Inside a cyclic group, the [Gundersen-Hertzberg rule](https://www.mic-journal.no/PDF/1990/MIC-1990-1-2.pdf#page=3)
+   selects the component with the largest ratio of outgoing to incoming
+   connections. Each connected input within the group counts once, including
+   parallel connections. Self-loops do not influence the choice. Ties favor
+   the first registered component, normally determined by model attribute name.
+3. Place that component first in the group, then find SCCs among the remaining
+   components and repeat. These decisions happen during planning only. There
+   are no nested convergence loops.
+
+A feedback connection (tear) reads a source that has yet to run in the current
+pass, including a component's own output. All connections remain live. On the
+first pass an initialized output can supply a value. If the output is still
+NaN, the destination retains its initial input value. Choose physically
+meaningful starting values for feedback paths. The ordering heuristic cannot
+guarantee convergence.
+
+For simultaneous network solves, ESCLab assembles component equations in
+registration order before the ordinary pass. A graph preview does not change
+the component call order. The first step uses the completed model. See
+[planned initial guess guidance](docs/component_ordering.md) for follow-up work.
+
+### Simulation messages and finalization
+
 Set `model.settings.quiet = True` before stepping to hide the terminal progress
 bar and component call order. The default is `False`. Warnings and solver
 diagnostics still appear when quiet mode is enabled.

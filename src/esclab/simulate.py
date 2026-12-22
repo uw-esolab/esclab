@@ -10,6 +10,7 @@ import time
 import sys
 import os
                     
+from esclab._execution_order import plan_execution
 from esclab.plotting import OnlinePlotter, NetworkTopologyView
 
 _NOT_SET = object()
@@ -1191,6 +1192,7 @@ class Model:
         destination.connection = Connection(source, tol_rel_temp, tol_abs_temp, log_n_iter, learn_rate_temp, solve_group=solve_group)
         destination.is_connected = True
         source.is_connected = True
+        self._network_analysis = None
         return
 
     def _report_network_solver(self, A, b, unknown_outputs, row_labels, status, x=None, rank=None):
@@ -1355,94 +1357,24 @@ class Model:
 
         return updated_any, True
 
-    def _find_back_edges(self, nodes, adjacency):
-        """
-        >> Internal method - shouldn't be called by the user directly. <<
-
-        Find DFS back-edges in a directed graph induced by ``nodes``.
-
-        A back-edge is an edge from a node to another node currently on the
-        active DFS stack. Presence of at least one back-edge indicates a
-        directed cycle.
-        """
-        node_set = set(nodes)
-        if not node_set:
-            return set()
-
-        # 0 = unvisited, 1 = active DFS stack, 2 = finished
-        state = {node: 0 for node in node_set}
-        back_edges = set()
-
-        for start in nodes:
-            if start not in node_set or state[start] != 0:
-                continue
-
-            state[start] = 1
-            stack = [(start, iter(adjacency[start]))]
-
-            while stack:
-                node, children = stack[-1]
-                try:
-                    child = next(children)
-                except StopIteration:
-                    state[node] = 2
-                    stack.pop()
-                    continue
-
-                if child not in node_set:
-                    continue
-
-                child_state = state[child]
-                if child_state == 1:
-                    back_edges.add((node, child))
-                elif child_state == 0:
-                    state[child] = 1
-                    stack.append((child, iter(adjacency[child])))
-
-        return back_edges
-
-    def _classify_subnetwork(self, subnetwork, adjacency, reverse_adjacency, subnetwork_back_edges=None):
-        """
-        >> Internal method - shouldn't be called by the user directly. <<
-
-        Classify a connected subnetwork as sequential or coupled.
-
-        Coupled : A subnetwork is classified as coupled if it contains any of the following:
-            * A directed cycle (feedback loop)
-            * A branching node (one output feeding multiple inputs)
-            * A merging node (multiple outputs feeding one input)
-        Sequential : A subnetwork is classified as sequential if it contains none of the above.
-        """
-        in_degree = {}
-        out_degree = {}
-
-        for component in subnetwork:
-            out_degree[component] = sum(1 for neighbor in adjacency[component] if neighbor in subnetwork)
-            in_degree[component] = sum(1 for neighbor in reverse_adjacency[component] if neighbor in subnetwork)
-
+    @staticmethod
+    def _classify_subnetwork(components, adjacency, reverse_adjacency, back_edges):
+        """Classify a weakly connected group, retaining registration order for equation rows."""
+        out_degree = {c: len(adjacency[c]) for c in components}
+        in_degree = {c: len(reverse_adjacency[c]) for c in components}
         has_branching = any(degree > 1 for degree in out_degree.values())
         has_merging = any(degree > 1 for degree in in_degree.values())
-
-        # Build or consume cached cycle information from DFS back-edge detection.
-        if subnetwork_back_edges is None:
-            ordered_nodes = tuple(component for component in self._components if component in subnetwork)
-            subnetwork_back_edges = self._find_back_edges(ordered_nodes, adjacency)
-        has_cycle = len(subnetwork_back_edges) > 0
-
-        if has_cycle or has_branching or has_merging:
-            mode = "coupled"
-        else:
-            mode = "sequential"
+        has_cycle = bool(back_edges)
 
         return {
-            "mode": mode,
-            "components": tuple(subnetwork),
+            "mode": "coupled" if has_cycle or has_branching or has_merging else "sequential",
+            "components": components,
             "in_degree": in_degree,
             "out_degree": out_degree,
             "has_cycle": has_cycle,
             "has_branching": has_branching,
             "has_merging": has_merging,
-            "back_edges": tuple(subnetwork_back_edges),
+            "back_edges": back_edges,
         }
 
     def _build_network_analysis(self):
@@ -1480,42 +1412,37 @@ class Model:
                 reverse_adjacency[dst_component].add(src_component)
                 edges.append((src_component, dst_component, connection.source, input_item))
 
-        # Group components into weakly connected subnetworks.
+        # Use all connected inputs for weighting. The adjacency sets alone
+        # collapse parallel connections between the same two components.
+        execution = plan_execution(self._components, ((a, b) for a, b, _, _ in edges))
+        feedback = {c: [] for c in self._components}
+        for src, dst in execution.backward_pairs:
+            feedback[src].append(dst)
+
+        # Weak connectivity still defines the scope of simultaneous solves.
+        # Set traversal must not determine subnetwork or equation assembly order.
+        registration = {c: i for i, c in enumerate(self._components)}
         unvisited = set(self._components)
         subnetworks = []
-
-        # loop until all components are visited
-        while unvisited:  
-            start_component = unvisited.pop()
-            queue = deque([start_component])
-            subnetwork = {start_component}
-
+        plans = []
+        for start in self._components:
+            if start not in unvisited:
+                continue
+            unvisited.remove(start)
+            queue = deque([start])
+            subnetwork = {start}
             while queue:
                 component = queue.popleft()
-                neighbors = adjacency[component] | reverse_adjacency[component]
-                for neighbor in neighbors:
+                for neighbor in adjacency[component] | reverse_adjacency[component]:
                     if neighbor in unvisited:
                         unvisited.remove(neighbor)
                         subnetwork.add(neighbor)
                         queue.append(neighbor)
 
             subnetworks.append(subnetwork)
-
-        # Classify each subnetwork as sequential or coupled, and build a plan for solving it.
-        plans = []
-        back_edges = set()
-        component_index = {component: idx for idx, component in enumerate(self._components)}
-
-        for subnetwork in subnetworks:
-            ordered_subnetwork = tuple(sorted(subnetwork, key=component_index.get))
-            subnetwork_back_edges = self._find_back_edges(ordered_subnetwork, adjacency)
-            back_edges.update(subnetwork_back_edges)
-            plans.append(self._classify_subnetwork(
-                subnetwork,
-                adjacency,
-                reverse_adjacency,
-                subnetwork_back_edges=subnetwork_back_edges,
-            ))
+            members = tuple(sorted(subnetwork, key=registration.get))
+            back_edges = tuple((src, dst) for src in members for dst in feedback[src])
+            plans.append(self._classify_subnetwork(members, adjacency, reverse_adjacency, back_edges))
 
         self._network_analysis = {
             "adjacency": adjacency,
@@ -1523,60 +1450,16 @@ class Model:
             "edges": edges,
             "subnetworks": subnetworks,
             "plans": plans,
-            "back_edges": back_edges,
+            "execution": execution,
+            "back_edges": set(execution.backward_pairs),
         }
-
         return plans
 
     def _compute_execution_order(self):
-        """
-        >> Internal method - shouldn't be called by the user directly. <<
-        
-        Reorder self._components in topological order of the connection graph.
-
-        For subnetworks without cyclic connections this produces ordering that
-        enables single-pass convergence.  For coupled subnetworks, back-edges
-        that close cycles are identified and removed from the graph first; the
-        remaining directed acyclic graph (DAG) is then sorted topologically using
-        Kahn's topological sorting algorithm, minimizing the number of unknown 
-        inputs at the start of each iteration.
-        """
+        """Apply the static Tarjan / weighted Gundersen-Hertzberg order at first step."""
         if self._network_analysis is None:
             return
-
-        adjacency = self._network_analysis["adjacency"]
-
-        # Reuse back-edges from network analysis when available; this avoids
-        # running a second DFS traversal over the same graph.
-        cached_back_edges = self._network_analysis.get("back_edges", None)
-        back_edges = set(cached_back_edges) if cached_back_edges is not None else self._find_back_edges(self._components, adjacency)
-
-        # Build reduced adjacency and in-degree map, omitting back-edges.
-        reduced_in_degree = {c: 0 for c in self._components}
-        reduced_adjacency = {c: [] for c in self._components}
-        for src in self._components:
-            for dst in adjacency[src]:
-                if (src, dst) not in back_edges:
-                    reduced_adjacency[src].append(dst)
-                    reduced_in_degree[dst] += 1
-
-        # Kahn's topological sort on the reduced DAG.
-        queue = deque(c for c in self._components if reduced_in_degree[c] == 0)
-        ordered = []
-        while queue:
-            component = queue.popleft()
-            ordered.append(component)
-            for neighbor in reduced_adjacency[component]:
-                reduced_in_degree[neighbor] -= 1
-                if reduced_in_degree[neighbor] == 0:
-                    queue.append(neighbor)
-
-        # Append any node not yet emitted as a safety guard (remaining nodes should not occur).
-        ordered_set = set(ordered)
-        ordered.extend(c for c in self._components if c not in ordered_set)
-
-        # store the order
-        self._components = ordered  
+        self._components = list(self._network_analysis["execution"].order)
         # Print out the execution order
         if self.settings.print_messages and not self.settings.quiet:
             compstr = " → ".join([component.name for component in self._components])

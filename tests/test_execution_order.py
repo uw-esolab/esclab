@@ -1,4 +1,4 @@
-"""Structural checks independent of Model and its iteration loop."""
+"""Static ordering and integration with first-step network analysis."""
 from itertools import permutations
 import random
 
@@ -28,7 +28,6 @@ def test_diamond_and_disconnected_chain():
     assert len(plan.sccs) == 6
     assert plan.backward_pairs == ()
     assert cost(plan.order, edges) == 0
-    assert plan.greedy_choices == 0
 
 
 def test_self_loops_count_but_do_not_change_choices():
@@ -37,7 +36,6 @@ def test_self_loops_count_but_do_not_change_choices():
     assert plan.sccs == (("a",), ("b", "c"))
     assert set(plan.backward_pairs) == {("a", "a"), ("c", "c"), ("c", "b")}
     assert plan.backward_signals == 4
-    assert plan.greedy_choices == plan.tied_choices == 1
 
 
 def test_equal_degree_ring_starts_at_first_registration():
@@ -51,11 +49,10 @@ def test_equal_degree_ring_starts_at_first_registration():
 def test_parallel_signals_can_change_the_tear():
     edges = ["ab"] * 3 + ["bc"] * 3 + ["cd"] * 2 + ["da"]
     weighted = plan_execution("bcda", edges)
-    simple = plan_execution("bcda", edges, weighted=False)
+    simple = plan_execution("bcda", set(edges))
     assert weighted.order == tuple("abcd")
-    assert weighted.tied_choices == 0
     assert simple.order == tuple("bcda")
-    assert simple.backward_signals == 3
+    assert simple.backward_signals == 1
     assert weighted.backward_signals == min(cost(o, edges) for o in permutations("abcd")) == 1
 
 
@@ -77,16 +74,15 @@ def test_iterative_traversal_handles_deep_networks():
     assert ring.backward_signals == 1
 
 
-@pytest.mark.parametrize("weighted", [False, True])
-def test_random_graphs_against_transitive_closure(weighted):
+def test_random_graphs_against_transitive_closure():
     rng = random.Random(42)
     for n in range(1, 15):
         nodes = list(range(n))
         for _ in range(12):
             pairs = [(rng.randrange(n), rng.randrange(n)) for _ in range(rng.randrange(4*n))]
-            plan = plan_execution(nodes, pairs, weighted=weighted)
+            plan = plan_execution(nodes, pairs)
             rng.shuffle(pairs)
-            assert plan == plan_execution(nodes, iter(pairs), weighted=weighted)
+            assert plan == plan_execution(nodes, iter(pairs))
             assert sorted(plan.order) == nodes
             assert plan.order == sum(plan.sccs, ())
             assert plan.backward_signals == cost(plan.order, pairs)
@@ -104,48 +100,51 @@ def test_random_graphs_against_transitive_closure(weighted):
                     assert (owner[a] == owner[b]) == (a in reachable[b])
 
 
-def test_pair_limit_and_scc_boundaries():
-    edges = ["ab", "bc", "ca", "bd", "de", "ef", "fd"]
-    assert plan_execution("abcdef", edges, pair_limit=10).pair_moves == ()
-    with pytest.raises(ValueError, match="pair_limit"):
-        plan_execution("abc", [], pair_limit=-1)
+def test_ratio_recomputed_inside_child_scc():
+    # External edges must not affect either choice. After a, the remaining
+    # b/c loop is tied, even though c also feeds d and y.
+    edges = ["xa"] * 10 + ["ab"] * 4 + ["bc", "cb", "cd", "da"] + ["cy"] * 20
+    plan = plan_execution("xyabcd", edges)
+    assert plan.order == tuple("xabcdy")
+    assert set(plan.backward_pairs) == {("d", "a"), ("c", "b")}
 
 
-@pytest.mark.parametrize("weighted", [False, True])
-def test_pair_moves_against_full_rescoring(weighted):
-    """Replay each reported move against a brute force neighborhood search."""
-    rng = random.Random(313)
-    directions = set()
-    for n in range(4, 10):
-        nodes = list(range(n))
-        for _ in range(20):
-            edges = [(i, (i + 1) % n) for i in nodes]  # One SCC
-            edges.extend((rng.randrange(n), rng.randrange(n)) for _ in range(3*n))
-            objective = edges if weighted else set(edges)
-            initial = plan_execution(nodes, edges, weighted=weighted)
-            plan = plan_execution(nodes, edges, weighted=weighted, pair_limit=100)
-            assert plan == plan_execution(nodes, reversed(edges), weighted=weighted, pair_limit=100)
-            first = plan_execution(nodes, edges, weighted=weighted, pair_limit=1)
-            assert first.pair_moves == plan.pair_moves[:1]
-            current = list(initial.order)
-            for move in (*plan.pair_moves, None):
-                base = cost(current, objective)
-                best = (0, 0)
-                expected = None
-                for i in range(n - 1):
-                    pair = current[i:i+2]
-                    rest = current[:i] + current[i+2:]
-                    for j in range(n - 1):
-                        trial = rest[:j] + pair + rest[j:]
-                        gain = base - cost(trial, objective)
-                        if (gain, -abs(j-i)) > best:
-                            best = (gain, -abs(j-i))
-                            expected = (*pair, j-i, gain)
-                            improved = trial
-                assert move == expected
-                if move is not None:
-                    directions.add(move[2] > 0)
-                    current = improved
-            assert tuple(current) == plan.order
-            assert cost(current, edges) == plan.backward_signals
-    assert directions == {True, False}
+def test_ratio_takes_precedence_over_degree_difference():
+    # a has the greatest difference (8 - 4), b the greatest ratio (3 / 1).
+    edges = ["ac"] * 8 + ["ca"] * 4 + ["cb"] + ["bc"] * 3
+    assert plan_execution("abc", edges).order == tuple("bac")
+
+
+def test_model_uses_all_inputs_and_keeps_assembly_order():
+    from esclab.simulate import Component, Model
+
+    class Unit(Component):
+        inlet = Component.Input()
+        second = Component.Input()
+        signal = Component.Output()
+
+        def calculate(self):
+            self.signal = 1.0
+
+    model = Model()
+    model.a = Unit()
+    model.b = Unit()
+    model.c = Unit()
+    model.connect(model.a.signal, model.b.inlet)
+    model.connect(model.b.signal, model.a.inlet)
+    model.add_network_graph(show_tab=False)
+    # A second b -> a input reverses the preferred tear after the preview.
+    model.connect(model.b.signal, model.a.second)
+    model.connect(model.c.signal, model.c.inlet)
+    model.step()
+    analysis = model._network_analysis
+    assert model._components == [model.b, model.a, model.c]
+    assert analysis["back_edges"] == {(model.a, model.b), (model.c, model.c)}
+    first, second = analysis["plans"]
+    assert first["components"] == (model.a, model.b)
+    assert first["back_edges"] == ((model.a, model.b),)
+    assert second["components"] == (model.c,)
+    assert second["has_cycle"] and second["mode"] == "coupled"
+    model.step()
+    assert model._network_analysis is analysis
+    assert tuple(model._components) == analysis["execution"].order
