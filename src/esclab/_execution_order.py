@@ -13,6 +13,7 @@ class ExecutionPlan:
     backward_signals: int
     greedy_choices: int
     tied_choices: int
+    pair_moves: tuple = ()  # (first, second, signed displacement, weight saved)
 
 
 def _tarjan(adjacency):
@@ -117,13 +118,55 @@ def _eades(group, adjacency, weighted):
     return left + right[::-1], choices, ties
 
 
-def plan_execution(components, connections, *, weighted=True):
+def _improve_pairs(order, adjacency, weighted, limit):
+    """Relocate adjacent pairs within one SCC, preserving their internal order.
+
+    Crossing a third node flips only its edges to and from the pair. Accumulate
+    the net reduction while sliding the pair in either direction. Each scan is
+    quadratic in group size. Prefer the greatest reduction, then shortest move,
+    then the first pair and leftward direction. Never accept a neutral move.
+    """
+    moves = []
+    for _ in range(limit):
+        best = (0, 0)
+        for start in range(len(order) - 1):
+            a, b = order[start:start + 2]
+            for direction in (-1, 1):
+                gain = 0
+                dest = start + direction
+                while 0 <= dest < len(order) - 1:
+                    other = order[dest if direction < 0 else dest + 1]
+                    # Moving right removes backward edges from other to the pair.
+                    for node in (a, b):
+                        before = adjacency[other].get(node, 0)
+                        after = adjacency[node].get(other, 0)
+                        if not weighted:
+                            before, after = bool(before), bool(after)
+                        gain += direction * (before - after)
+                    key = (gain, -abs(dest - start))
+                    if key > best:
+                        best = key
+                        source, target = start, dest
+                    dest += direction
+        if best[0] == 0:
+            break
+        pair = order[source:source + 2]
+        del order[source:source + 2]
+        order[target:target] = pair
+        moves.append((*pair, target - source, best[0]))
+    return moves
+
+
+def plan_execution(components, connections, *, weighted=True, pair_limit=0):
     """Order registered components given one (source, destination) pair per input.
 
     Nodes must be distinct and hashable. The result depends on registration
     order and the connection multiset only. Count actual signals in diagnostics
-    even when using unit weights for the greedy choices.
+    even when using unit weights for the greedy choices. Set pair_limit to the
+    maximum number of improving relocations per SCC (disabled by default).
     """
+    if not isinstance(pair_limit, int) or pair_limit < 0:
+        raise ValueError("pair_limit must be a nonnegative integer")
     nodes = tuple(components)
     rank = {node: i for i, node in enumerate(nodes)}
     if len(rank) != len(nodes):
@@ -137,11 +180,14 @@ def plan_execution(components, connections, *, weighted=True):
 
     groups = []
     choices = ties = 0
+    moves = []
     for group in _tarjan(adjacency):
         if len(group) > 1:
             group, n, t = _eades(group, adjacency, weighted)
             choices += n
             ties += t
+            for a, b, shift, gain in _improve_pairs(group, adjacency, weighted, pair_limit):
+                moves.append((nodes[a], nodes[b], shift, gain))
         groups.append(tuple(nodes[i] for i in group))
 
     order = tuple(node for group in groups for node in group)
@@ -153,4 +199,4 @@ def plan_execution(components, connections, *, weighted=True):
             if position[nodes[i]] >= position[nodes[j]]:
                 backward.append((nodes[i], nodes[j]))
                 signals += count
-    return ExecutionPlan(order, tuple(groups), tuple(backward), signals, choices, ties)
+    return ExecutionPlan(order, tuple(groups), tuple(backward), signals, choices, ties, tuple(moves))

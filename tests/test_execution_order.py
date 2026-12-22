@@ -102,3 +102,50 @@ def test_random_graphs_against_transitive_closure(weighted):
                 for b in reachable[a]:
                     assert owner[a] <= owner[b]
                     assert (owner[a] == owner[b]) == (a in reachable[b])
+
+
+def test_pair_limit_and_scc_boundaries():
+    edges = ["ab", "bc", "ca", "bd", "de", "ef", "fd"]
+    assert plan_execution("abcdef", edges, pair_limit=10).pair_moves == ()
+    with pytest.raises(ValueError, match="pair_limit"):
+        plan_execution("abc", [], pair_limit=-1)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_pair_moves_against_full_rescoring(weighted):
+    """Replay each reported move against a brute force neighborhood search."""
+    rng = random.Random(313)
+    directions = set()
+    for n in range(4, 10):
+        nodes = list(range(n))
+        for _ in range(20):
+            edges = [(i, (i + 1) % n) for i in nodes]  # One SCC
+            edges.extend((rng.randrange(n), rng.randrange(n)) for _ in range(3*n))
+            objective = edges if weighted else set(edges)
+            initial = plan_execution(nodes, edges, weighted=weighted)
+            plan = plan_execution(nodes, edges, weighted=weighted, pair_limit=100)
+            assert plan == plan_execution(nodes, reversed(edges), weighted=weighted, pair_limit=100)
+            first = plan_execution(nodes, edges, weighted=weighted, pair_limit=1)
+            assert first.pair_moves == plan.pair_moves[:1]
+            current = list(initial.order)
+            for move in (*plan.pair_moves, None):
+                base = cost(current, objective)
+                best = (0, 0)
+                expected = None
+                for i in range(n - 1):
+                    pair = current[i:i+2]
+                    rest = current[:i] + current[i+2:]
+                    for j in range(n - 1):
+                        trial = rest[:j] + pair + rest[j:]
+                        gain = base - cost(trial, objective)
+                        if (gain, -abs(j-i)) > best:
+                            best = (gain, -abs(j-i))
+                            expected = (*pair, j-i, gain)
+                            improved = trial
+                assert move == expected
+                if move is not None:
+                    directions.add(move[2] > 0)
+                    current = improved
+            assert tuple(current) == plan.order
+            assert cost(current, edges) == plan.backward_signals
+    assert directions == {True, False}
