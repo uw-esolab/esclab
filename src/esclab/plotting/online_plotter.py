@@ -9,7 +9,6 @@ from matplotlib.axes._base import _process_plot_format
 from matplotlib.colors import is_color_like, to_rgba
 from matplotlib.markers import MarkerStyle
 
-
 class _AxisLockedViewBox(qtg.ViewBox):
     """ViewBox with modifier-key-constrained scroll zoom.
     Ctrl+scroll  -> x-axis only
@@ -244,10 +243,10 @@ class OnlinePlotter:
         pixmap = QtGui.QPixmap()
         pixmap.loadFromData(icon_resource.read_bytes(), "PNG")
         main_window.setWindowIcon(QtGui.QIcon(pixmap))
-        tab_widget = QtWidgets.QTabWidget()
+        tab_widget = _WrappingTabWidget()
         selected_tab_color = tab_widget.palette().color(QtGui.QPalette.Button).darker(115)
-        tab_widget.setStyleSheet(
-            f"QTabBar::tab:selected {{ background-color: {selected_tab_color.name()}; }}"
+        tab_widget.tab_selector.setStyleSheet(
+            f"QPushButton:checked {{ background-color: {selected_tab_color.name()}; }}"
         )
 
         controls_widget = QtWidgets.QWidget()
@@ -293,6 +292,7 @@ class OnlinePlotter:
         container_layout.setContentsMargins(0, 0, 0, 0)
         container_layout.setSpacing(0)
         container_layout.addWidget(controls_widget)
+        container_layout.addWidget(tab_widget.tab_selector)
         container_layout.addWidget(tab_widget)
         main_window.setCentralWidget(container)
 
@@ -1532,3 +1532,148 @@ class OnlinePlotter:
             cls.app.processEvents()
 
         cls._last_ui_event_process = now
+
+
+class _FlowLayout(QtWidgets.QLayout):
+    """A wrapping selector for the plotter's standard Qt tab pages."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._items = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(2)
+
+    def addItem(self, item):
+        self._items.append(item)
+        self.invalidate()
+
+    def insertWidget(self, index, widget):
+        self.addChildWidget(widget)
+        self._items.insert(index, QtWidgets.QWidgetItem(widget))
+        self.invalidate()
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < self.count() else None
+
+    def takeAt(self, index):
+        if 0 <= index < self.count():
+            item = self._items.pop(index)
+            self.invalidate()
+            return item
+        return None
+
+    def expandingDirections(self):
+        return QtCore.Qt.Orientations(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._arrange(QtCore.QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._arrange(rect, apply=True)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        # Long labels must not force the entire plotter window to widen.
+        height = max((item.sizeHint().height() for item in self._items), default=0)
+        return QtCore.QSize(0, height)
+
+    def _arrange(self, rect, apply):
+        x, y = rect.x(), rect.y()
+        row_height = 0
+        for item in self._items:
+            size = item.sizeHint()
+            width = min(size.width(), max(0, rect.width()))
+            if x > rect.x() and x + width > rect.x() + rect.width():
+                x = rect.x()
+                y += row_height + self.spacing()
+                row_height = 0
+            if apply:
+                item.setGeometry(QtCore.QRect(x, y, width, size.height()))
+            x += width + self.spacing()
+            row_height = max(row_height, size.height())
+        return y + row_height - rect.y()
+
+
+class _WrappingTabWidget(QtWidgets.QTabWidget):
+    """Keep Qt's page API, with a separate selector placed above this widget."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tabBar().hide()
+        self.tab_selector = QtWidgets.QWidget(parent)
+        self._flow = _FlowLayout(self.tab_selector)
+        self._buttons = []
+        self._button_group = QtWidgets.QButtonGroup(self)
+        self.currentChanged.connect(self._sync_selection)
+
+    def tabInserted(self, index):
+        super().tabInserted(index)
+        button = QtWidgets.QPushButton(self.tabText(index), self.tab_selector)
+        button.setCheckable(True)
+        self._button_group.addButton(button)
+        button.setAutoDefault(False)
+        button.setToolTip(self.tabText(index))
+        button.setAccessibleName(self.tabText(index))
+        button.setMinimumWidth(1)
+        button.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
+        button.installEventFilter(self)
+        # Resolve the index at click time, since earlier tabs can be removed.
+        button.clicked.connect(lambda: self.setCurrentIndex(self._buttons.index(button)))
+        self._buttons.insert(index, button)
+        self._flow.insertWidget(index, button)
+        button.show()
+        self.tab_selector.updateGeometry()
+        self._sync_selection()
+
+    def tabRemoved(self, index):
+        super().tabRemoved(index)
+        button = self._buttons.pop(index)
+        self._button_group.removeButton(button)
+        self._flow.takeAt(index)
+        button.hide()
+        button.deleteLater()
+        self.tab_selector.updateGeometry()
+        self._sync_selection()
+
+    def setTabText(self, index, text):
+        super().setTabText(index, text)
+        if 0 <= index < len(self._buttons):
+            button = self._buttons[index]
+            button.setText(text)
+            button.setToolTip(text)
+            button.setAccessibleName(text)
+            self._flow.invalidate()
+            self.tab_selector.updateGeometry()
+
+    def _sync_selection(self, *_):
+        # Qt emits currentChanged before tabInserted/tabRemoved on some paths.
+        for index, button in enumerate(self._buttons):
+            button.setChecked(index == self.currentIndex())
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QtCore.QEvent.KeyPress and obj in self._buttons
+                and not event.modifiers() & (QtCore.Qt.ControlModifier
+                                             | QtCore.Qt.AltModifier
+                                             | QtCore.Qt.MetaModifier)):
+            index = self._buttons.index(obj)
+            key = event.key()
+            if key in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right,
+                       QtCore.Qt.Key_Home, QtCore.Qt.Key_End):
+                if key == QtCore.Qt.Key_Home:
+                    index = 0
+                elif key == QtCore.Qt.Key_End:
+                    index = self.count() - 1
+                else:
+                    index = (index + (1 if key == QtCore.Qt.Key_Right else -1)) % self.count()
+                self.setCurrentIndex(index)
+                self._buttons[index].setFocus()
+                return True
+        return super().eventFilter(obj, event)
