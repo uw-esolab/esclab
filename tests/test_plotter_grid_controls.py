@@ -136,3 +136,33 @@ def test_axis_fit_buttons_change_only_selected_axis(make_plotter):
         np.testing.assert_allclose(np.delete(after, index, axis=0),
                                    np.delete(before, index, axis=0))
         assert not plotter._auto_follow
+
+
+@pytest.mark.parametrize('live', [False, True])
+@pytest.mark.parametrize('secondary', [False, True])
+def test_axis_controls_leave_no_gap_at_plot_corners(make_plotter, monkeypatch, live, secondary):
+    monkeypatch.setattr(OnlinePlotter, 'font_size_pt', 8)
+    plotter = make_plotter(live=live, secondary=secondary)
+    OnlinePlotter.tab_widget.setCurrentWidget(plotter.win)
+    OnlinePlotter.main_window.show()
+    plotter.log_step(0.)
+    plotter.log_step(100.)
+
+    # Small labels expose the gap when the controls dictate the column width;
+    # larger fonts and tick values check alignment after the axis resizes.
+    for font_size, y_range in ((8, (0, 1)), (16, (1000, 2000)), (24, (0, 1))):
+        monkeypatch.setattr(OnlinePlotter, 'font_size_pt', font_size)
+        plotter.apply_font_size()
+        plotter.ax1.setYRange(*y_range, padding=0)
+        for _ in range(3):
+            plotter.app.processEvents()
+        bottom = plotter.ax1.getAxis('bottom')
+        bottom_rect = bottom.mapRectToScene(bottom.rect())
+        left = plotter.ax1.getAxis('left')
+        left_rect = left.mapRectToScene(left.rect())
+        assert left_rect.right() == pytest.approx(bottom_rect.left())
+        assert left_rect.bottom() == pytest.approx(bottom_rect.top())
+        if secondary:
+            right = plotter.ax1.getAxis('right')
+            right_rect = right.mapRectToScene(right.rect())
+            assert right_rect.left() == pytest.approx(bottom_rect.right())

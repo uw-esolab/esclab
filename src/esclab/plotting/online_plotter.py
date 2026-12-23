@@ -244,7 +244,7 @@ class OnlinePlotter:
         pixmap.loadFromData(icon_resource.read_bytes(), "PNG")
         main_window.setWindowIcon(QtGui.QIcon(pixmap))
         tab_widget = _WrappingTabWidget()
-        selected_tab_color = tab_widget.palette().color(QtGui.QPalette.Button).darker(115)
+        selected_tab_color = tab_widget.palette().color(QtGui.QPalette.Button).darker(175)
         tab_widget.tab_selector.setStyleSheet(
             f"QPushButton:checked {{ background-color: {selected_tab_color.name()}; }}"
         )
@@ -852,6 +852,12 @@ class OnlinePlotter:
             # The corner above each y axis leaves the tick labels unobstructed.
             self.ax1.layout.addItem(corner, 1, column,
                                     alignment=QtCore.Qt.AlignCenter)
+            # Controls can be wider than the tick labels. Keep the axis line
+            # against the plot instead of leaving a gap inside that column.
+            self.ax1.layout.setAlignment(
+                self.ax1.getAxis(name),
+                QtCore.Qt.AlignRight if name == 'left' else QtCore.Qt.AlignLeft,
+            )
             self._axis_color_buttons[name] = button
             toggle = qtg.ButtonItem(pixmap=QtGui.QPixmap(18, 18),
                                     width=18, parentItem=corner)
