@@ -171,3 +171,53 @@ original exception.
 
 Arbitrary timestamp rewind, interpolation, negative steps, and rollback inside
 the convergence loop are outside this feature.
+
+## Continuing a simulation in a new model
+
+Suppose two scenarios share a long warm-up period. You can run the warm-up
+once, export the result, and start each scenario in its own model. A local
+`checkpoint()` relies on the original model's history and only works with
+that model. `export_checkpoint()` copies the tracked values and the entire
+historian, so each new model can continue independently.
+
+In this example, `build_model()` stands for your own setup code. Each call
+must create a new model, initialize it, and finish connecting its components.
+Use the same code, external data, and initialization settings for both models.
+Leave plotters and network views out of the setup.
+
+```python
+model = build_model()
+model.settings.auto_postsim_calcs = False
+model.settings.timestep = 1.0
+model.step()
+model.step()
+data = model.export_checkpoint()
+
+fresh = build_model()
+fresh.import_checkpoint(data)
+# Apply this scenario's inputs or parameters here.
+fresh.step()
+```
+
+With a starting time of 0 seconds, the first two steps record results at 0
+and 1 second. Import brings those records into `fresh.historian` and sets
+`fresh.time` to 2 seconds. The next step records at 2 seconds without
+repeating the warm-up. To try another scenario, import the same `data` into
+another fresh model. Each import makes its own copy.
+
+**When to transfer.** Export after at least one completed step and before
+finalization. Import before the new model takes its first step, creates a
+local checkpoint, or adds any displays. Import checks component names and
+types, port metadata, connection sources, solve groups, execution order, and
+history lengths. It rebuilds the network's mapping from outputs to components
+and locks the connections, so finish wiring the model before import.
+
+**What stays behind.** Plot buffers, GUI objects, wall-clock timing, and
+profiling counters stay with the original session. If a subclass keeps extra
+state outside the tracked values, restore it yourself. Check that the new run
+uses the same convergence rules and compatible external data.
+
+Export returns an in-memory object. To resume in another process, choose a
+serializer that supports every tracked value and handle saving and loading
+in your application. Load only trusted data and check that the model code
+and software versions are compatible.

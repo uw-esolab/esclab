@@ -34,6 +34,29 @@ class _Checkpoint:
     _values: dict
 
 
+_CONNECTION_FIELDS = (
+    'source_last_value', 'is_converged', 'err_abs', 'err_rel',
+    'n_iter', 'iter_log', 'has_step_history', 'last_step_is_converged',
+    'last_step_n_iter', 'last_step_err_abs', 'last_step_err_rel',
+    'tol_rel', 'tol_abs', 'learn_rate', 'log_n_iter',
+)
+_MODEL_FIELDS = (
+    'time', '_step_count', 'iteration', 'is_first_step',
+    'is_first_iteration', 'is_converged', '_network_solver_warned',
+    '_network_solver_reported_issues', 'last_network_solver_diagnostics',
+)
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class CheckpointData:
+    """Detached data for import into an identically assembled model."""
+    version: int
+    layout: tuple
+    order: tuple
+    values: dict
+    historian: dict
+
+
 class _CheckpointMemo(dict):
     """Share copied payloads while rejecting references into the live framework."""
     def __init__(self, live_objects):
@@ -1658,6 +1681,21 @@ class Model:
             'plotters': tuple(plotters),
         }
 
+    def _transfer_layout(self, layout):
+        """Match the positional value payload by names and types across processes."""
+        def kind(obj):
+            return type(obj).__module__, type(obj).__qualname__
+
+        return (
+            kind(self), kind(self.settings),
+            tuple((attr, kind(component), component.name)
+                  for (attr, *_), component in zip(layout['signature']['components'], layout['components'])),
+            tuple((item.name, kind(item), item.units, item.is_connected)
+                  for item in layout['items']),
+            tuple((connection.source.name, connection.solve_group)
+                  for connection in layout['connections']),
+        )
+
     def _copy_checkpoint_values(self, layout, values, operation):
         """Copy a payload with shared aliases and field-specific error context."""
         memo = _CheckpointMemo((
@@ -1672,7 +1710,7 @@ class Model:
             except Exception as exc:
                 raise RuntimeError(f"Cannot {operation} {label}: value cannot be deep-copied.") from exc
 
-        return {
+        result = {
             'items': tuple(copied(value, item.name) for item, value in zip(layout['items'], values['items'])),
             'connections': tuple({
                 name: copied(value, f'connection from {connection.source.name}.{name}')
@@ -1681,6 +1719,11 @@ class Model:
             'model': {name: copied(value, f'model.{name}') for name, value in values['model'].items()},
             'settings': {name: copied(value, f'settings.{name}') for name, value in values['settings'].items()},
         }
+
+        if 'historian' in values:
+            result['historian'] = {name: copied(series, f'historian.{name}')
+                                   for name, series in values['historian'].items()}
+        return result
 
     def checkpoint(self):
         """Capture an explicit, reusable save point for this model.
@@ -1691,12 +1734,25 @@ class Model:
         Capture is forbidden during simulation calls and after finalization has
         started. Restore with model.restore(saved).
         """
+        return self._capture_checkpoint(export=False)
+
+    def export_checkpoint(self) -> CheckpointData:
+        """Copy a completed boundary and its full historian without live references.
+
+        Use import_checkpoint on a newly assembled model with matching code and
+        external data. The caller supplies storage and any application state.
+        """
+        return self._capture_checkpoint(export=True)
+
+    def _capture_checkpoint(self, *, export):
         if self._active_operation is not None:
             raise RuntimeError(f"Cannot checkpoint during {self._active_operation}.")
         if self._finalization_state != 'pending':
             raise RuntimeError("Cannot checkpoint after finalization has started.")
         if not self._checkpoint_boundary:
             raise RuntimeError("Cannot checkpoint after an interrupted simulation call.")
+        if export and not self._step_count:
+            raise RuntimeError("Export requires at least one completed step.")
         if not self.is_initialized:
             self.initialize()
 
@@ -1709,24 +1765,13 @@ class Model:
             for name, _, length in layout['series']:
                 if length != self._step_count:
                     raise RuntimeError(f"Cannot checkpoint: inconsistent historian series {name!r}.")
-            connection_fields = (
-                'source_last_value', 'is_converged', 'err_abs', 'err_rel',
-                'n_iter', 'iter_log', 'has_step_history', 'last_step_is_converged',
-                'last_step_n_iter', 'last_step_err_abs', 'last_step_err_rel',
-                'tol_rel', 'tol_abs', 'learn_rate', 'log_n_iter',
-            )
-            model_fields = (
-                'time', '_step_count', 'iteration', 'is_first_step',
-                'is_first_iteration', 'is_converged', '_network_solver_warned',
-                '_network_solver_reported_issues', 'last_network_solver_diagnostics',
-            )
             values = {
                 'items': tuple(item.v for item in layout['items']),
                 'connections': tuple({
                     name: getattr(connection, name)
-                    for name in connection_fields
+                    for name in _CONNECTION_FIELDS
                 } for connection in layout['connections']),
-                'model': {name: getattr(self, name) for name in model_fields},
+                'model': {name: getattr(self, name) for name in _MODEL_FIELDS},
                 'settings': {},
             }
             for name in dir(self.settings):
@@ -1736,11 +1781,75 @@ class Model:
                 if not callable(value):
                     values['settings'][name] = value
 
+            if export:
+                values['historian'] = self.historian
+                data = self._copy_checkpoint_values(layout, values, 'export')
+                history = data.pop('historian')
+                return CheckpointData(1, self._transfer_layout(layout),
+                                      tuple(c.name for c in self._components), data, history)
+
             saved = _Checkpoint(self, layout, self._copy_checkpoint_values(layout, values, 'checkpoint'))
             self._checkpoints.add(saved)
             return saved
         finally:
             self._active_operation = None
+
+    def _lock_execution_order(self):
+        self._compute_execution_order()
+        # connect() forbids new connections from this point on, so freeze I/O caches for the hot loop.
+        for component in self._components:
+            component._lock_io_cache()
+        self._has_started_stepping = True
+
+    def _apply_checkpoint_values(self, layout, values):
+        for item, value in zip(layout['items'], values['items']):
+            item.v = value
+        for connection, fields in zip(layout['connections'], values['connections']):
+            for name, value in fields.items():
+                setattr(connection, name, value)
+        for name in tuple(vars(self.settings)):
+            if not name.startswith('_') and name not in values['settings'] and not callable(getattr(self.settings, name)):
+                delattr(self.settings, name)
+        for name, value in values['settings'].items():
+            setattr(self.settings, name, value)
+        for name, value in values['model'].items():
+            setattr(self, name, value)
+
+    @_track_model_operation
+    def import_checkpoint(self, data: CheckpointData):
+        """Resume on a fresh, initialized headless model without executing a step."""
+        if (not self.is_initialized or self._has_started_stepping or self._checkpoints
+                or not self._checkpoint_boundary or self._finalization_state != 'pending'
+                or self._plotters or self._network_views):
+            raise RuntimeError("Import requires a fresh initialized model without plots or checkpoints.")
+        if not isinstance(data, CheckpointData) or data.version != 1:
+            raise ValueError("Unsupported checkpoint data or version.")
+        layout = self._checkpoint_layout()
+        if self._transfer_layout(layout) != data.layout:
+            raise ValueError("Incompatible checkpoint layout.")
+        values = data.values
+        if (len(values['items']) != len(layout['items'])
+                or len(values['connections']) != len(layout['connections'])
+                or values['model'].keys() != set(_MODEL_FIELDS)
+                or any(fields.keys() != set(_CONNECTION_FIELDS) for fields in values['connections'])
+                or any(name.startswith('_') for name in values['settings'])):
+            raise ValueError("Inconsistent checkpoint values.")
+        count = values['model']['_step_count']
+        if (not isinstance(count, int) or count < 1 or values['model']['is_first_step']
+                or data.historian.keys() != self.historian.keys() or any(self.historian.values())
+                or any(not isinstance(series, list) or len(series) != count
+                       for series in data.historian.values())):
+            raise ValueError("Inconsistent checkpoint historian.")
+
+        copied = self._copy_checkpoint_values(layout, dict(values, historian=data.historian), 'import')
+        self._build_network_analysis()
+        if tuple(c.name for c in self._network_analysis['execution'].order) != data.order:
+            raise ValueError("Incompatible checkpoint execution order.")
+        self._apply_checkpoint_values(layout, copied)
+        for name, history in copied['historian'].items():
+            self.historian[name].extend(history)
+        self._start_time_wall_clock = time.time()
+        self._lock_execution_order()
 
     def restore(self, saved):
         """Restore this model's save point and discard the subsequent history.
@@ -1779,18 +1888,7 @@ class Model:
                 if handle._values['model']['_step_count'] > values['model']['_step_count']
             ]
 
-            for item, value in zip(saved._layout['items'], values['items']):
-                item.v = value
-            for connection, fields in zip(saved._layout['connections'], values['connections']):
-                for name, value in fields.items():
-                    setattr(connection, name, value)
-            for name in tuple(vars(self.settings)):
-                if not name.startswith('_') and name not in values['settings'] and not callable(getattr(self.settings, name)):
-                    delattr(self.settings, name)
-            for name, value in values['settings'].items():
-                setattr(self.settings, name, value)
-            for name, value in values['model'].items():
-                setattr(self, name, value)
+            self._apply_checkpoint_values(saved._layout, values)
             for _, history, length in saved._layout['series']:
                 del history[length:]
             for plotter, length, counter, timestep in saved._layout['plotters']:
@@ -1838,11 +1936,7 @@ class Model:
                 "Invalid time settings. Ensure that stop_time is greater than the timestep."
 
             self._build_network_analysis()
-            self._compute_execution_order()
-            # connect() forbids new connections from this point on, so freeze I/O caches for the hot loop.
-            for component in self._components:
-                component._lock_io_cache()
-            self._has_started_stepping = True
+            self._lock_execution_order()
 
         # Pre-allocate plotter arrays on the first step, after all plotters have been added
         if not self.plotters_initialized:
