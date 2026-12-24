@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from esclab._execution_order import plan_execution
+from esclab.simulate import plan_execution
 
 
 def cost(order, edges):
