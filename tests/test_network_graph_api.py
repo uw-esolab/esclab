@@ -78,8 +78,181 @@ def test_pid_flow_layered_y_positions_spread_branches_and_recenter_merge():
         m: {a, b},
     }
 
-    y = NetworkTopologyView._compute_layered_y_positions(layer_buckets, reverse_adjacency, y_spacing=100.0)
+    y = NetworkTopologyView._compute_layered_y_positions(
+        layer_buckets, reverse_adjacency, adjacency={s: [a, b], a: [m], b: [m], m: []},
+        layers={s: 0, a: 1, b: 1, m: 2}, y_spacing=100.0,
+        order_index={s: 0, a: 1, b: 2, m: 3})
 
     assert y[a] < y[b]
     assert (y[b] - y[a]) >= 100.0
     assert abs(y[m] - 0.0) < 1e-9
+
+
+def test_orthogonal_intersections_include_boundary_and_reversed_lines():
+    from pyqtgraph.Qt import QtCore
+
+    point = QtCore.QPointF
+    rect = QtCore.QRectF(1, 2, 3, 4)
+    intersects = NetworkTopologyView._segment_intersects_rect
+    assert intersects(point(8, 2), point(0, 2), rect)
+    assert intersects(point(4, 7), point(4, 6), rect)
+    assert not intersects(point(0, 0), point(0, 9), rect)
+    assert not intersects(point(5, 3), point(8, 3), rect)
+    assert intersects(point(0, 0), point(9, 9), rect)
+
+
+def test_overview_inspects_signals_without_rerouting(monkeypatch, tmp_path):
+    from esclab.plotting import OnlinePlotter
+
+    for key in ("main_window", "tab_widget", "follow_button", "tooltip_button"):
+        monkeypatch.setattr(OnlinePlotter, key, None)
+    for key in ("instances", "font_targets", "tab_shortcuts"):
+        monkeypatch.setattr(OnlinePlotter, key, [])
+    model = _build_linear_model()
+    model.src.name = "src"
+    model.add_network_graph(show_tab=False)
+    try:
+        detail = NetworkTopologyView(model, show_connection_labels=True)
+        assert len(detail._edge_label_links) == 2
+        monkeypatch.setattr(NetworkTopologyView, "OVERVIEW_EDGE_LIMIT", 1)
+        view = NetworkTopologyView(model)
+        assert not view._edge_label_links
+        assert view._detail.isHidden()
+        assert view._table.rowCount() == 3
+        assert view._table_nodes == [model.src, model.pipe, model.sink]
+        view._sort_order.setCurrentIndex(1)
+        assert view._table_nodes == [model.pipe, model.sink, model.src]
+        view._search.setText("SRC")
+        assert view._table.rowCount() == 1
+        assert view._table.item(0, 0).text() == "_Source"
+        assert view._table.item(0, 1).text() == "src"
+        assert view._signals.count() == 2
+        view._regex.setChecked(True)
+        view._search.setText("[")
+        assert view._table.rowCount() == 0
+        view._search.setText("^inlet$")
+        assert view._table.rowCount() == 2
+        assert view._signals.count() == 3
+        view._search.clear()
+        from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+        def press(key):
+            event = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, QtCore.Qt.NoModifier)
+            QtWidgets.QApplication.sendEvent(view._table, event)
+
+        view._table.setCurrentCell(0, 1)
+        press(QtCore.Qt.Key_Down)
+        assert view._table.currentRow() == 1
+        assert view._inspected_component is None
+        press(QtCore.Qt.Key_Return)
+        assert view._inspected_component is model.sink
+        press(QtCore.Qt.Key_Up)
+        assert view._inspected_component is model.sink
+        press(QtCore.Qt.Key_Enter)
+        assert view._inspected_component is model.pipe
+        paths = view._rendered_edge_paths
+        view._jump_to_node(view._indexes[model.src])
+        assert view._signals.count() == 2
+        assert view._signals.item(0).text() == "Outputs (1)"
+        view._signals.setCurrentRow(1)
+        view._sort_order.setCurrentIndex(0)
+        assert view._table.currentRow() == 0
+        assert "No completed step" in view._detail.toPlainText()
+        assert view._node_items[model.sink].opacity() < 1
+        view._signals.itemActivated.emit(view._signals.item(1))
+        assert view._signals.count() == 4
+        assert view._signals.item(0).text() == "Inputs (1)"
+        frames = []
+        monkeypatch.setattr(view, "_fit_view_to_graph", frames.append)
+        view._fit_selection()
+        assert all(frames[-1].contains(rect) for rect in view._node_rects.values())
+        view._inspect_row(view._signals.item(1))
+        assert all(frames[-1].contains(rect) for rect in view._node_rects.values())
+        view._show_all()
+        assert view._node_items[model.sink].opacity() == 1
+        assert view._rendered_edge_paths is paths
+        path = tmp_path / "network.json"
+        view.save_layout(path)
+        restored = NetworkTopologyView(model, layout_file=path, show_connection_labels=True)
+        assert len(restored._edge_label_links) == 2
+        assert restored._node_rects == view._node_rects
+
+        cycle = Model()
+        cycle.a = _Pipe()
+        cycle.b = _Pipe()
+        cycle.connect(cycle.a.outlet, cycle.b.inlet)
+        cycle.connect(cycle.b.outlet, cycle.a.inlet)
+        cycle.add_network_graph(show_tab=False)
+        graph = NetworkTopologyView(cycle)
+        assert graph._level.prefix() == ""
+        assert not graph._level.keyboardTracking()
+        graph._group_toggle.setChecked(True)
+        assert len(graph._members) == 1
+        graph._zoom_level(1, graph.view.viewport().rect().center())
+        assert len(graph._members) == 2
+        assert graph._feedback_edge_pairs == cycle._network_analysis['back_edges']
+        graph._level.setValue(0)
+        assert not graph._auto.isChecked()
+        graph._group_toggle.setChecked(False)
+        assert len(graph._members) == 2
+
+        class Mixer(_Pipe):
+            feed = Component.Input(0.0)
+
+        plant = Model()
+        plant.src = _Source()
+        plant.mix = Mixer()
+        plant.pipe = _Pipe()
+        plant.sink = _Sink()
+        plant.connect(plant.src.out, plant.mix.feed)
+        plant.connect(plant.mix.outlet, plant.pipe.inlet)
+        plant.connect(plant.pipe.outlet, plant.mix.inlet)
+        plant.connect(plant.pipe.outlet, plant.sink.inlet)
+        plant.add_network_graph(show_tab=False)
+        grouped = NetworkTopologyView(plant)
+        grouped._group_toggle.setChecked(True)
+        rep = grouped._representative[plant.mix]
+        grouped._on_item_selected("node", grouped._component_layout_keys[rep])
+        assert grouped._detail.isHidden()
+        signals = grouped._signals
+        signals.setCurrentRow(1)
+        assert not grouped._detail.isHidden()
+        assert signals.count() == 4
+        assert signals.item(0).text() == "Inputs (1)"
+        assert "feed" in signals.item(1).text()
+        assert signals.item(2).text() == "Outputs (1)"
+        assert "_Sink" in signals.item(3).text()
+        grouped._search.setText("inlet")
+        assert signals.count() == 2
+        assert "_Sink" in signals.item(1).text()
+        grouped._search.clear()
+        assert signals.count() == 4
+    finally:
+        OnlinePlotter.main_window.close()
+        OnlinePlotter.main_window.deleteLater()
+        OnlinePlotter.app.processEvents()
+
+
+def test_nested_tear_levels_follow_existing_execution_order():
+    from esclab.plotting.network_topology import _tear_levels
+
+    adjacency = {0: {1, 3}, 1: {0, 2}, 2: {1}, 3: {0, 4}, 4: {3}}
+    assert list(_tear_levels(((0, 1, 2, 3, 4),), adjacency)) == [
+        ((0, 1, 2, 3, 4),),
+        ((0,), (1, 2), (3, 4)),
+        ((0,), (1,), (2,), (3,), (4,)),
+    ]
+
+
+def test_detour_avoids_intervening_node_on_straight_run():
+    from pyqtgraph.Qt import QtCore
+
+    view = NetworkTopologyView.__new__(NetworkTopologyView)
+    view._node_rects = {i: QtCore.QRectF(250 * i, 0, 140, 35) for i in range(3)}
+    view._prepare_routes([(0, 2), (2, 0), (1, 1)])
+    for edge in [(0, 2), (2, 0), (1, 1)]:
+        path = view._compute_edge_path(edge, 0)
+        assert len(path) >= 4
+        assert all(a.x() == b.x() or a.y() == b.y() for a, b in zip(path, path[1:]))
+        if edge != (1, 1):
+            assert not view._path_intersects_rects(path, [view._node_rects[1]])

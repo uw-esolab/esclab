@@ -1,5 +1,6 @@
 import json
 import math
+import re
 from html import escape
 import os, sys
 
@@ -7,6 +8,32 @@ import numpy as np
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from esclab.plotting.online_plotter import OnlinePlotter
+
+
+def _tear_levels(sccs, adjacency):
+    """Replay the planner's partition using its already ordered pivots.
+
+    Each child SCC occupies a contiguous interval of the parent's solve order.
+    Splitting all current SCCs once gives one display level.
+    """
+    from esclab.simulate import _tarjan
+
+    parts = tuple(sccs)
+    yield parts
+    while any(len(part) > 1 for part in parts):
+        children = []
+        for part in parts:
+            if len(part) == 1:
+                children.append(part)
+                continue
+            children.append(part[:1])
+            local = {c: i for i, c in enumerate(part[1:])}
+            graph = [[local[d] for d in adjacency[c] if d in local] for c in local]
+            for group in sorted(_tarjan(graph), key=min):
+                start = min(group) + 1
+                children.append(part[start:start + len(group)])
+        parts = tuple(children)
+        yield parts
 
 
 class _EdgeLabelItem(QtWidgets.QGraphicsTextItem):
@@ -100,6 +127,10 @@ class _DraggableEdgeSegmentItem(QtWidgets.QGraphicsLineItem):
         self.setAcceptedMouseButtons(QtCore.Qt.LeftButton)
         self.setZValue(1.5)
 
+    def hoverEnterEvent(self, event):
+        self.setToolTip(self._tooltip_builder())
+        super().hoverEnterEvent(event)
+
     def itemChange(self, change, value):
         if change == QtWidgets.QGraphicsItem.ItemPositionChange:
             pos = QtCore.QPointF(value)
@@ -136,6 +167,9 @@ class _TopologyGraphicsView(QtWidgets.QGraphicsView):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.zoom_callback = None
+        self._zoom_steps = 0.0
+        self.viewport().grabGesture(QtCore.Qt.PinchGesture)
         self.transform_changed_callback = None
         self.resize_changed_callback = None
         self.show_changed_callback = None
@@ -150,22 +184,50 @@ class _TopologyGraphicsView(QtWidgets.QGraphicsView):
         self.setDragMode(QtWidgets.QGraphicsView.NoDrag)
         self.setViewportUpdateMode(QtWidgets.QGraphicsView.SmartViewportUpdate)
 
-    def wheelEvent(self, event):
-        delta = event.angleDelta().y()
-        if delta == 0:
-            event.ignore()
-            return
-
-        factor = self.ZOOM_IN_FACTOR if delta > 0 else self.ZOOM_OUT_FACTOR
-        current_scale = self.transform().m11()
-        if current_scale <= 0.0:
-            current_scale = 1.0
-        target_scale = max(self.MIN_SCALE, min(self.MAX_SCALE, current_scale * factor))
-        scale_factor = target_scale / current_scale
-
-        self.scale(scale_factor, scale_factor)
-        if self.transform_changed_callback is not None:
+    def _zoom(self, factor, point):
+        current = self.transform().m11()
+        target = max(self.MIN_SCALE, min(self.MAX_SCALE, current * factor))
+        ratio = target / current
+        self.scale(ratio, ratio)
+        # Accumulate small touchpad updates before changing the SCC depth.
+        self._zoom_steps += math.log(ratio, self.ZOOM_IN_FACTOR)
+        if abs(self._zoom_steps) >= 0.999 and self.zoom_callback:
+            direction = 1 if self._zoom_steps > 0 else -1
+            self._zoom_steps = math.fmod(self._zoom_steps, 1.0) if abs(self._zoom_steps) >= 1 else 0.0
+            self.zoom_callback(direction, point)
+        if self.transform_changed_callback:
             self.transform_changed_callback()
+
+    def viewportEvent(self, event):
+        if event.type() == QtCore.QEvent.Gesture:
+            pinch = event.gesture(QtCore.Qt.PinchGesture)
+            if pinch is not None:
+                if pinch.changeFlags() & QtWidgets.QPinchGesture.ScaleFactorChanged:
+                    self._zoom(pinch.scaleFactor(), pinch.centerPoint().toPoint())
+                event.accept(pinch)
+                return True
+        if (event.type() == QtCore.QEvent.NativeGesture
+                and event.gestureType() == QtCore.Qt.ZoomNativeGesture):
+            self._zoom(max(0.1, 1.0 + event.value()), event.pos())
+            event.accept()
+            return True
+        return super().viewportEvent(event)
+
+    def wheelEvent(self, event):
+        pixels = event.pixelDelta()
+        angles = event.angleDelta()
+        ctrl = event.modifiers() & QtCore.Qt.ControlModifier
+        touch = (not pixels.isNull() or event.phase() != QtCore.Qt.NoScrollPhase
+                 or event.source() != QtCore.Qt.MouseEventNotSynthesized or angles.x())
+        if touch and not ctrl:
+            # Precision pads deliver pixel deltas or synthesized wheel ticks.
+            delta = pixels if not pixels.isNull() else angles / 3
+            for bar, offset in ((self.horizontalScrollBar(), delta.x()),
+                                (self.verticalScrollBar(), delta.y())):
+                bar.setValue(bar.value() - offset)
+        else:
+            delta = angles.y() or pixels.y()
+            self._zoom(self.ZOOM_IN_FACTOR ** (delta / 120.0), event.pos())
         event.accept()
 
     def mousePressEvent(self, event):
@@ -215,6 +277,7 @@ class _TopologyGraphicsView(QtWidgets.QGraphicsView):
 
 
 class NetworkTopologyView:
+    OVERVIEW_EDGE_LIMIT = 60
     NODE_WIDTH = 140
     NODE_HEIGHT = 35
     SCENE_RECT_PADDING = 40.0
@@ -247,12 +310,26 @@ class NetworkTopologyView:
         model,
         tab_title="Network",
         include_subnetworks=True,
-        show_connection_labels=True,
+        show_connection_labels=None,
         layout_file=None,
     ):
         self.model = model
         self.include_subnetworks = include_subnetworks
-        self.show_connection_labels = show_connection_labels
+        analysis = model._network_analysis or {}
+        self._groups = self._edge_connection_groups(analysis)
+        self.show_connection_labels = bool(show_connection_labels)
+        self._ordered_nodes = sorted(model._components, key=lambda c: c.name)
+        self._names = self._component_label_map(self._ordered_nodes)
+        self._indexes = {c: i for i, c in enumerate(self._ordered_nodes, 1)}
+        self._records = [(src, dst, data) for (src, dst), group in self._groups.items()
+                         for data in group]
+        self._focus = None
+        execution = analysis['execution']
+        self._rank = {c: i for i, c in enumerate(execution.order)}
+        self._scc = {c: i for i, part in enumerate(execution.sccs, 1) for c in part}
+        self._levels = list(_tear_levels(execution.sccs, analysis['adjacency']))
+        self._pivots = {part[0]: i for i, parts in enumerate(self._levels)
+                        for part in parts if len(part) > 1}
         OnlinePlotter.build_window()
 
         self.view = _TopologyGraphicsView()
@@ -273,7 +350,6 @@ class NetworkTopologyView:
         self._layout_layers = {}
         self._edge_route_offsets = {}
         self._feedback_edge_pairs = set()
-        self._layout_loopback_y = 0.0
         self._layout_target_aspect = None
         self._last_graph_fit_rect = None
         self._pending_refit = False
@@ -357,7 +433,13 @@ class NetworkTopologyView:
         hlayout.addStretch()
         toolbar.setLayout(hlayout)
         vlayout.addWidget(toolbar)
-        vlayout.addWidget(self.view)
+        self._toolbar = toolbar
+        splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        splitter.addWidget(self.view)
+        splitter.addWidget(self._build_inspector())
+        splitter.setStretchFactor(0, 1)
+        splitter.setSizes([1000, 410])
+        vlayout.addWidget(splitter, 1)
         container.setLayout(vlayout)
         container.network_view = self.view
         OnlinePlotter.tab_widget.addTab(container, tab_title)
@@ -377,6 +459,419 @@ class NetworkTopologyView:
         self._override_positions = self._clone_position_overrides(self._initial_override_positions)
         self._edge_path_overrides = self._clone_edge_path_overrides(self._initial_edge_path_overrides)
         self._edge_label_overrides = self._clone_edge_label_overrides(self._initial_edge_label_overrides)
+
+    def _build_inspector(self):
+        panel = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(6, 6, 6, 6)
+        row = QtWidgets.QHBoxLayout()
+        self._group_toggle = QtWidgets.QCheckBox("Group SCCs")
+        self._auto = QtWidgets.QCheckBox("Zoom")
+        self._auto.setChecked(True)
+        self._level = QtWidgets.QSpinBox()
+        self._level.setKeyboardTracking(False)
+        self._auto.setToolTip("Change tear depth with the mouse wheel")
+        self._level.setRange(0, len(self._levels) - 1)
+        self._level.setToolTip("Set a fixed tear depth. Check Zoom to resume automatic levels.")
+        self._auto.setEnabled(False)
+        self._level.setEnabled(False)
+        self._group_toggle.setEnabled(len(self._levels) > 1)
+        self._group_toggle.toggled.connect(self._change_grouping)
+        self._level.valueChanged.connect(self._manual_level)
+        self.view.zoom_callback = self._zoom_level
+        for control in (self._group_toggle, self._auto, QtWidgets.QLabel("Level"), self._level):
+            row.addWidget(control)
+        layout.addLayout(row)
+        row = QtWidgets.QHBoxLayout()
+        self._inspecting_group = False
+        self._pattern = None
+        self._filter_error = None
+        self._table_nodes = None
+        self._search = QtWidgets.QLineEdit()
+        self._search.setPlaceholderText("Filter components and signals")
+        self._search.setClearButtonEnabled(True)
+        self._regex = QtWidgets.QCheckBox("Regex")
+        self._search.textChanged.connect(self._filter_changed)
+        self._regex.toggled.connect(self._filter_changed)
+        row.addWidget(self._search, 1)
+        row.addWidget(self._regex)
+        fit = QtWidgets.QPushButton("Fit all")
+        fit.clicked.connect(self._show_all)
+        row.addWidget(fit)
+        layout.addLayout(row)
+        self._summary = QtWidgets.QLabel()
+        self._summary.setWordWrap(True)
+        self._summary.setTextFormat(QtCore.Qt.PlainText)
+        self._sort_order = QtWidgets.QComboBox()
+        self._sort_order.addItems(["Execution order", "Class, then name"])
+        self._sort_order.currentIndexChanged.connect(self._sort_table)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self._summary, 1)
+        row.addWidget(self._sort_order)
+        layout.addLayout(row)
+        self._table = QtWidgets.QTableWidget(0, 2)
+        self._table.setHorizontalHeaderLabels(["Component class", "Component name"])
+        self._table.verticalHeader().hide()
+        self._table.verticalHeader().setDefaultSectionSize(23)
+        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.setColumnWidth(0, 155)
+        self._table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self._table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self._table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self._table.setShowGrid(False)
+        self._table.setAlternatingRowColors(True)
+        self._table.itemClicked.connect(self._activate_component)
+        self._table.itemActivated.connect(self._activate_component)
+        layout.addWidget(self._table, 2)
+        self._signals = QtWidgets.QListWidget()
+        self._signals.setWordWrap(True)
+        self._signals.setAlternatingRowColors(True)
+        self._signals.itemActivated.connect(self._follow)
+        self._signals.itemClicked.connect(self._inspect_row)
+        self._signals.currentItemChanged.connect(self._show_connection)
+        layout.addWidget(self._signals, 2)
+        self._detail = QtWidgets.QTextBrowser()
+        self._detail.setMinimumHeight(90)
+        self._detail.hide()
+        self._detail.textChanged.connect(
+            lambda: self._detail.setVisible(not self._detail.document().isEmpty()))
+        layout.addWidget(self._detail, 1)
+        timer = QtCore.QTimer(panel)
+        timer.timeout.connect(self._refresh_details)
+        timer.start(750)
+        return panel
+
+    def _title(self, c):
+        return f"{type(c).__name__} | {self._names[c]}"
+
+    def _filter_changed(self):
+        query = self._search.text()
+        try:
+            self._pattern = re.compile(query if self._regex.isChecked() else re.escape(query),
+                                       re.IGNORECASE) if query else None
+            self._filter_error = None
+        except re.error as exc:
+            self._filter_error = str(exc)
+            self._pattern = None
+        # Keep searches scoped to a selected condensation group.
+        if not self._inspecting_group:
+            self._selected_items.clear()
+            self._focus = None
+            self._color_combo.setEnabled(False)
+        self._update_inspector()
+
+    def _sort_table(self):
+        nodes = sorted(self._table_nodes, key=self._component_sort_key)
+        self._populate_table(nodes)
+        self._select_table_row(nodes)
+
+    def _component_sort_key(self, component):
+        if self._sort_order.currentIndex() == 0:
+            return self._rank[component]
+        return (type(component).__name__.casefold(), self._names[component].casefold(),
+                self._rank[component])
+
+    def _select_table_row(self, nodes):
+        if self._inspected_component in nodes:
+            row = nodes.index(self._inspected_component)
+            self._table.selectRow(row)
+            self._table.scrollToItem(self._table.item(row, 0), QtWidgets.QAbstractItemView.PositionAtCenter)
+
+    def _populate_table(self, nodes):
+        table = self._table
+        table.clearSelection()
+        if self._table_nodes == nodes:
+            return
+        self._table_nodes = list(nodes)
+        table.setRowCount(len(nodes))
+        for row, c in enumerate(nodes):
+            for col, value in enumerate((type(c).__name__, self._names[c])):
+                cell = QtWidgets.QTableWidgetItem(value)
+                cell.setData(QtCore.Qt.UserRole, self._indexes[c])
+                cell.setToolTip(self._title(c))
+                table.setItem(row, col, cell)
+        table.scrollToTop()
+
+    def _fit_neighbors(self, centers):
+        nodes = set(centers)
+        for src, dst in self._display_groups:
+            if src in centers or dst in centers:
+                nodes.update((src, dst))
+        if not nodes:
+            return
+        bounds = QtCore.QRectF()
+        for c in nodes:
+            bounds = bounds.united(self._node_rects[c])
+        # Leave context around short chains and isolated components.
+        bounds = bounds.adjusted(-60, -65, 60, 65)
+        if self._fit_view_to_graph(bounds):
+            scale = self.view.transform().m11()
+            if scale > 1.4:
+                self.view.scale(1.4 / scale, 1.4 / scale)
+                self.view.centerOn(bounds.center())
+            self._on_view_transform_changed()
+
+    def _fit_selection(self):
+        centers = {c for c, key in self._component_layout_keys.items()
+                   if ('node', key) in self._selected_items}
+        for src, dst in self._display_groups:
+            if ('edge', self._edge_layout_key(src, dst)) in self._selected_items:
+                centers.update((src, dst))
+        self._fit_neighbors(centers)
+
+    def _manual_level(self):
+        self._auto.setChecked(False)
+        self._change_grouping()
+
+    def _zoom_level(self, direction, point):
+        if not self._group_toggle.isChecked() or not self._auto.isChecked():
+            return
+        level = self._level.value() + direction
+        if 0 <= level < len(self._levels):
+            with QtCore.QSignalBlocker(self._level):
+                self._level.setValue(level)
+            # Preserve the node closest to the pointer across a relayout.
+            here = self.view.mapToScene(point)
+            anchor = min(self._node_rects, key=lambda c:
+                         (self._node_rects[c].center() - here).manhattanLength())
+            self._change_grouping(refit=False)
+            center = self.view.mapToScene(self.view.viewport().rect().center())
+            target = self._node_rects[self._representative[anchor]].center()
+            self.view.centerOn(center + target - self.view.mapToScene(point))
+
+    def _change_grouping(self, checked=None, *, refit=True):
+        grouped = self._group_toggle.isChecked()
+        self._auto.setEnabled(grouped)
+        self._level.setEnabled(grouped)
+        self._toolbar.setEnabled(not grouped)
+        self._focus = None
+        self._selected_items.clear()
+        self._color_combo.setEnabled(False)
+        self._draw_topology(refit_view=refit)
+
+    def _show_all(self):
+        self._on_item_deselected()
+        self._focus = None
+        self._update_inspector()
+        if self._last_graph_fit_rect is not None:
+            self._fit_view_to_graph(self._last_graph_fit_rect)
+            self._on_view_transform_changed()
+
+    def _activate_component(self, item):
+        self._jump_to_node(item.data(QtCore.Qt.UserRole))
+
+    def _jump_to_node(self, index):
+        if index <= 0:
+            self._show_all()
+            return
+        comp = self._ordered_nodes[index - 1]
+        rep = self._representative[comp]
+        self._focus = comp
+        self._selected_items = {('node', self._component_layout_keys[rep])}
+        self._color_combo.setEnabled(True)
+        self._update_inspector()
+        self._fit_neighbors({rep})
+
+    def _inspect_row(self, item):
+        _, signal = item.data(QtCore.Qt.UserRole)
+        if signal is not None:
+            src, dst, _ = self._records[signal]
+            pair = self._representative[src], self._representative[dst]
+            self._fit_neighbors(set(pair))
+            for edge in self._display_groups:
+                key = self._edge_layout_key(*edge)
+                for item in self._edge_items.get(key, ()):
+                    item.setOpacity(1.0 if edge == pair else 0.12)
+            for c, node in self._node_items.items():
+                opacity = 1.0 if c in pair else 0.35
+                node.setOpacity(opacity)
+                node._text_item.setOpacity(opacity)
+
+    def _follow(self, item):
+        target, signal = item.data(QtCore.Qt.UserRole)
+        if target and signal is not None:
+            self._jump_to_node(target)
+
+    def _refresh_details(self):
+        if not self._detail.isVisible():
+            return
+        item = self._signals.currentItem()
+        if item is not None and item.data(QtCore.Qt.UserRole)[1] is not None:
+            self._show_connection(item)
+        elif self._inspected_component is not None:
+            self._set_details(self._component_info(self._inspected_component))
+
+    def _set_details(self, text):
+        if self._detail.toPlainText() != text:
+            bar = self._detail.verticalScrollBar()
+            old = bar.value()
+            self._detail.setPlainText(text)
+            bar.setValue(old)
+
+    def _show_connection(self, item, previous=None):
+        if item is None:
+            return
+        _, index = item.data(QtCore.Qt.UserRole)
+        if index is None:
+            return
+        src, dst, data = self._records[index]
+        conn = data['connection']
+        feedback = (src, dst) in self.model._network_analysis['back_edges']
+        lines = [data['source_full'], ' -> ' + data['dest_full'],
+                 'Feedback (older value)' if feedback else 'Forward',
+                 f"Solve group: {conn.solve_group if conn.solve_group is not None else '-'}"]
+        if conn.has_step_history:
+            lines.extend([f"Last step converged: {bool(conn.last_step_is_converged)}",
+                          f"Iterations: {conn.last_step_n_iter}",
+                          f"Max absolute error: {np.max(conn.last_step_err_abs):.4g}",
+                          f"Max relative error: {np.max(conn.last_step_err_rel):.4g}"])
+        else:
+            lines.append("No completed step")
+        lines.append(f"Tolerances: abs {conn.tol_abs}, rel {conn.tol_rel}")
+        value = np.array2string(np.asarray(conn.source.v), precision=5, threshold=8)
+        lines.append(f"Source: {value} {conn.source.units}")
+        self._set_details("\n".join(lines))
+
+    def _component_info(self, c):
+        lines = [self._title(c), f"Execution #{self._rank[c]+1} | SCC {self._scc[c]}"]
+        if c in self._pivots:
+            lines.append(f"Tear pivot at level {self._pivots[c]}")
+        incoming = [d['connection'] for _, dst, d in self._records if dst is c]
+        checked = [x for x in incoming if x.has_step_history]
+        if checked:
+            failed = sum(not x.last_step_is_converged for x in checked)
+            lines.append(f"Last step: {failed}/{len(checked)} inputs unconverged")
+        profile = self.model._unit_profile.get(id(c))
+        if profile:
+            from esclab.simulate import _UNIT_PROFILE_BUCKETS
+            counters = dict(zip(_UNIT_PROFILE_BUCKETS, profile[1]))
+            calls = sum(n for (phase, _), (n, _) in counters.items()
+                        if phase in ('calculate', 'coupled_equations'))
+            steps = counters['calculate', 'final_pass'][0]
+            lines.append(f"Profiled time: {sum(t for _, t in profile[1])/1e6:.3f} ms")
+            if steps:
+                lines.append(f"Mean calls per timestep: {calls/steps:.2f} (includes final pass)")
+        return "\n".join(lines)
+
+    def _row(self, title, target=None, index=None):
+        item = QtWidgets.QListWidgetItem(title, self._signals)
+        item.setData(QtCore.Qt.UserRole, (self._indexes.get(target), index))
+        if target is None:
+            font = item.font()
+            font.setBold(True)
+            item.setFont(font)
+            item.setFlags(QtCore.Qt.NoItemFlags)
+        elif index is not None:
+            item.setToolTip("Click for details. Double-click to visit " + self._names[target])
+
+    def _update_inspector(self):
+        selected = {c for c, key in self._component_layout_keys.items()
+                    if ('node', key) in self._selected_items}
+        active = bool(self._selected_items)
+        visible = set(selected)
+        self._signals.clear()
+        self._detail.clear()
+        members = {c for rep in selected for c in self._members[rep]}
+        if self._focus in members:
+            members = {self._focus}
+        single = next(iter(members)) if len(members) == 1 else None
+        self._inspected_component = single
+        self._recenter_node_labels()
+        for (src, dst) in self._display_groups:
+            key = self._edge_layout_key(src, dst)
+            related = src in selected or dst in selected or ('edge', key) in self._selected_items
+            for item in self._edge_items.get(key, ()):
+                item.setOpacity(1.0 if related or not active else 0.09)
+            if related:
+                visible.update((src, dst))
+        for comp, node in self._node_items.items():
+            opacity = 1.0 if comp in visible or not active else 0.16
+            node.setOpacity(opacity)
+            node._text_item.setOpacity(opacity)
+            pen = node.pen()
+            pen.setColor(QtGui.QColor(255, 170, 0) if comp in selected else QtGui.QColor(30, 30, 30))
+            pen.setWidth(4 if comp in selected else 2)
+            node.setPen(pen)
+        browsing = not active
+        self._inspecting_group = len(members) > 1
+        nodes = sorted(members if self._inspecting_group else self._ordered_nodes,
+                       key=self._component_sort_key)
+        matches = []
+        if self._filter_error:
+            self._summary.setText(f"Invalid expression: {self._filter_error}")
+            self._populate_table([])
+            self._signals.hide()
+            self._inspected_component = None
+            return
+        if self._pattern:
+            match = self._pattern.search
+            direct = {c for c in self._ordered_nodes if match(self._title(c)) or match(self._names[c])
+                      or match(type(c).__name__)}
+            found = set(direct)
+            for i, (src, dst, data) in enumerate(self._records):
+                if self._inspecting_group and (src in members) == (dst in members):
+                    continue
+                label = f"{data['source_full']} -> {data['dest_full']}"
+                port_match = False
+                for c, side in ((src, 'source'), (dst, 'dest')):
+                    if match(data[side + '_full']) or match(data[side + '_short']):
+                        found.add(c)
+                        port_match = True
+                if port_match or match(label) or src in direct or dst in direct:
+                    matches.append((label, dst, i))
+                    if self._inspecting_group:
+                        found.update((src, dst))
+            nodes = [c for c in nodes if c in found]
+        self._populate_table(nodes)
+        self._signals.setVisible(not browsing or bool(matches))
+        self._select_table_row(nodes)
+        if browsing:
+            self._summary.setText(f"{len(nodes)} components | {len(self._members)} visible nodes")
+            if matches:
+                self._row(f"Matching connections ({len(matches)})")
+                for row in matches:
+                    self._row(*row)
+            return
+        sections = {}
+        matched = {index for _, _, index in matches}
+        for index, (src, dst, data) in enumerate(self._records):
+            if self._inspecting_group:
+                # Exactly one endpoint must belong to the selected group.
+                if (src in members) == (dst in members) or (self._pattern and index not in matched):
+                    continue
+                directions = [('Inputs', src)] if dst in members else [('Outputs', dst)]
+            elif single is None:
+                pair = self._representative[src], self._representative[dst]
+                if ('edge', self._edge_layout_key(*pair)) not in self._selected_items:
+                    continue
+                directions = [('Connections', dst)]
+            else:
+                directions = []
+                if dst is single:
+                    directions.append(('Inputs', src))
+                if src is single:
+                    directions.append(('Outputs', dst))
+            for section, other in directions:
+                label = f"{data['source_full']} -> {data['dest_full']}"
+                if (src, dst) in self.model._network_analysis['back_edges']:
+                    label += " [feedback]"
+                sections.setdefault(section, []).append((label, other, index))
+        if self._inspecting_group:
+            self._summary.setText(f"{len(members)} components | "
+                                  f"{len(sections.get('Inputs', []))} inputs | "
+                                  f"{len(sections.get('Outputs', []))} outputs")
+        else:
+            self._summary.setText(self._title(single) if single else "Selected connections")
+        for section in ('Inputs', 'Outputs', 'Connections'):
+            rows = sections.get(section, [])
+            if rows:
+                self._row(f"{section} ({len(rows)})")
+                for row in rows:
+                    self._row(*row)
+        if single:
+            self._detail.setPlainText(self._component_info(single))
+        elif not self._inspecting_group and self._signals.count() > 1:
+            self._signals.setCurrentRow(1)
 
     def _on_color_picker_clicked(self):
         color = QtWidgets.QColorDialog.getColor()
@@ -414,53 +909,62 @@ class NetworkTopologyView:
         self._layout_layers = {}
         self._edge_route_offsets = {}
         self._feedback_edge_pairs = set()
-        self._layout_loopback_y = 0.0
         analysis = self.model._network_analysis
         if analysis is None:
             return
 
-        components = sorted(self.model._components, key=lambda c: c.name)
+        self._grouped = self._group_toggle.isChecked()
+        # Condensed nodes need space for the pivot name and member count.
+        self.NODE_WIDTH = 240 if self._grouped else type(self).NODE_WIDTH
+        self.NODE_HEIGHT = 60 if self._grouped else type(self).NODE_HEIGHT
+        self.PID_LAYER_X_SPACING = 340 if self._grouped else type(self).PID_LAYER_X_SPACING
+        parts = self._levels[self._level.value()] if self._grouped else self._levels[-1]
+        self._members = {part[0]: part for part in parts}
+        self._representative = {c: part[0] for part in parts for c in part}
+        components = list(self._members)
         if not components:
             return
-
-        self._component_layout_keys = self._component_layout_key_map(components)
-
-        positions = self._component_positions_pid_flow(components, analysis)
+        self._component_layout_keys = self._component_layout_key_map(self._ordered_nodes)
+        self._component_layout_keys = {c: self._component_layout_keys[c] for c in components}
+        self._display_groups = {}
+        for (src, dst), group in self._groups.items():
+            a, b = self._representative[src], self._representative[dst]
+            if a is b and len(self._members[a]) > 1:
+                continue
+            self._display_groups.setdefault((a, b), []).extend(group)
+        display = {'edges': [(a, b, None, None) for a, b in self._display_groups]}
+        positions = self._component_positions_pid_flow(components, display)
         positions = self._stretch_layout_for_viewport(positions)
         for comp in components:
             key = self._component_layout_keys.get(comp)
-            if key in self._override_positions:
+            if not self._grouped and key in self._override_positions:
                 x, y = self._override_positions[key]
                 positions[comp] = QtCore.QPointF(x, y)
-        if positions:
-            y_vals = [p.y() for p in positions.values()]
-            self._layout_loopback_y = max(y_vals) + self.PID_LAYER_Y_SPACING * 1.5
-        edge_connections_by_pair = self._edge_connection_groups(analysis)
+        edge_connections_by_pair = self._display_groups
+        self._edge_items = {}
         edge_set = sorted(edge_connections_by_pair.keys(), key=lambda pair: (pair[0].name, pair[1].name))
         self._edge_route_offsets = self._compute_edge_route_offsets(edge_set)
 
         plan_colors = self._plan_color_map(analysis) if self.include_subnetworks else {}
 
-        label_map = self._component_label_map(components)
+        label_map = {c: self._names[c] for c in components}
         for comp in components:
             color = plan_colors.get(comp, QtGui.QColor(*self.RECT_COLOR))
+            count = len(self._members[comp])
+            if count > 1:
+                label_map[comp] = f"{self._names[comp]}\nSCC ({count})"
+                color = QtGui.QColor(49, 82, 144)
             self._draw_node(comp, positions[comp], label_map[comp], color)
 
+        self._prepare_routes(edge_set)
         edge_draw_data = []
         for src, dst in edge_set:
             is_feedback = (src, dst) in self._feedback_edge_pairs
-            auto_path_points = self._compute_edge_path(
-                src,
-                dst,
-                positions[src],
-                positions[dst],
-                route_offset=self._edge_route_offsets.get((src, dst), 0.0),
-                is_feedback=is_feedback,
-            )
+            auto_path_points = self._compute_edge_path((src, dst), self._edge_route_offsets[src, dst])
             if auto_path_points is None or len(auto_path_points) < 2:
                 continue
             edge_key = self._edge_layout_key(src, dst)
-            path_points = self._apply_edge_path_override(edge_key, auto_path_points)
+            path_points = auto_path_points if self._grouped else self._apply_edge_path_override(edge_key, auto_path_points)
             if path_points is None or len(path_points) < 2:
                 continue
             self._rendered_edge_paths[edge_key] = self._copy_path_points(path_points)
@@ -499,9 +1003,11 @@ class NetworkTopologyView:
                 is_feedback=is_feedback,
             )
 
+        self._update_inspector()
+
         # Initial framing: fit to core graph geometry (nodes + routed edges),
         # not to label/leader extents, so the process network fills the view.
-        graph_fit_rect = self._graph_fit_rect(edge_draw_data)
+        graph_fit_rect = self.scene.itemsBoundingRect().adjusted(-20, -20, 20, 20)
         self._last_graph_fit_rect = QtCore.QRectF(graph_fit_rect)
         scene_padding = self.SCENE_RECT_PADDING
         self.view.setSceneRect(self.scene.itemsBoundingRect().adjusted(-scene_padding, -scene_padding, scene_padding, scene_padding))
@@ -530,38 +1036,6 @@ class NetworkTopologyView:
         # still reach all annotations even though initial fit ignores them.
         self.view.setSceneRect(self.scene.itemsBoundingRect().adjusted(-scene_padding, -scene_padding, scene_padding, scene_padding))
 
-    def _graph_fit_rect(self, edge_draw_data):
-        """Build a fit rect from nodes and edge paths only.
-
-        Labels and leader lines are intentionally excluded so they do not force
-        an overly zoomed-out initial framing. Feedback loopback arcs are also
-        excluded because they are decorative return paths that can be very long
-        and would otherwise dominate the initial zoom.
-        """
-        fit_rect = QtCore.QRectF()
-        has_geometry = False
-
-        for node_rect in self._node_rects.values():
-            fit_rect = node_rect if not has_geometry else fit_rect.united(node_rect)
-            has_geometry = True
-
-        for _, _, _, path_points, _, _, _, _, _, is_feedback in edge_draw_data:
-            if is_feedback:
-                continue
-            for point in path_points:
-                point_rect = QtCore.QRectF(point.x(), point.y(), 0.0, 0.0)
-                fit_rect = point_rect if not has_geometry else fit_rect.united(point_rect)
-                has_geometry = True
-
-        if not has_geometry:
-            fallback = self.scene.itemsBoundingRect()
-            if fallback.isNull():
-                return QtCore.QRectF(-1.0, -1.0, 2.0, 2.0)
-            fit_rect = fallback
-
-        margin = self.INITIAL_VIEW_FIT_MARGIN
-        return fit_rect.adjusted(-margin, -margin, margin, margin)
-
     def _fit_view_to_graph(self, graph_fit_rect):
         """Reset the camera and fit the core graph geometry in the viewport."""
         if graph_fit_rect.isNull() or graph_fit_rect.width() <= 1e-9 or graph_fit_rect.height() <= 1e-9:
@@ -589,6 +1063,7 @@ class NetworkTopologyView:
                 if capped_boost > 1.0:
                     self.view.scale(capped_boost, capped_boost)
         self._pending_refit = False
+        self._recenter_node_labels()
         return True
 
     def _on_post_init_refit(self):
@@ -980,10 +1455,16 @@ class NetworkTopologyView:
             # No edges: arrange in a single row.
             return {comp: QtCore.QPointF(i * self.PID_LAYER_X_SPACING, 0.0) for i, comp in enumerate(components)}
 
-        feedback_edges = self._find_feedback_edges(nodes, adjacency, order_index)
+        # Every visible group is contiguous in the execution order.
+        feedback_edges = {(a, b) for a in nodes for b in adjacency[a]
+                          if order_index[a] >= order_index[b]}
         self._feedback_edge_pairs = set(feedback_edges)
         reduced_adjacency, reduced_reverse = self._reduce_adjacency(adjacency, reverse_adjacency, feedback_edges)
         layers = self._assign_layers(nodes, reduced_reverse, reduced_adjacency, order_index)
+        # Bring late-feeding sources forward, keeping every dependency ordered.
+        for node in reversed(nodes):
+            if not reduced_reverse[node] and reduced_adjacency[node]:
+                layers[node] = min(layers[d] for d in reduced_adjacency[node]) - 1
         self._layout_layers = dict(layers)
         layer_buckets = self._initial_layer_buckets(nodes, layers, order_index)
         self._barycentric_reorder(layer_buckets, layers, reduced_adjacency, reduced_reverse, order_index)
@@ -1181,47 +1662,6 @@ class NetworkTopologyView:
                 reduced_reverse[dst].add(src)
 
         return reduced_adjacency, reduced_reverse
-
-    @staticmethod
-    def _find_feedback_edges(nodes, adjacency, order_index):
-        # Score each edge: in_degree(src) - out_degree(dst).  Higher = more
-        # likely a return/recycle path (merge node flowing back to source node).
-        # Build the forward graph greedily in score-ascending order; any edge
-        # that would close a cycle becomes a feedback edge instead.
-        in_count = {node: 0 for node in nodes}
-        out_count = {node: len(adjacency[node]) for node in nodes}
-        for src in nodes:
-            for dst in adjacency[src]:
-                in_count[dst] += 1
-
-        all_edges = sorted(
-            ((src, dst) for src in nodes for dst in adjacency[src]),
-            key=lambda e: (in_count[e[0]] - out_count[e[1]], order_index[e[0]], order_index[e[1]]),
-        )
-
-        def reachable(start, target, adj):
-            if start is target:
-                return True
-            visited, stack = {start}, [start]
-            while stack:
-                node = stack.pop()
-                for nb in adj[node]:
-                    if nb is target:
-                        return True
-                    if nb not in visited:
-                        visited.add(nb)
-                        stack.append(nb)
-            return False
-
-        fwd_adjacency = {node: set() for node in nodes}
-        feedback_edges = set()
-        for src, dst in all_edges:
-            if reachable(dst, src, fwd_adjacency):
-                feedback_edges.add((src, dst))
-            else:
-                fwd_adjacency[src].add(dst)
-
-        return feedback_edges
 
     @staticmethod
     def _assign_layers(nodes, reverse_adjacency, adjacency, order_index):
@@ -1443,6 +1883,11 @@ class NetworkTopologyView:
         node_item = _DraggableNodeItem(path, pen, brush, component, self, text)
         node_item.setZValue(1.0)
         self.scene.addItem(node_item)
+        node_item.setToolTip(escape(label))
+        text.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+        if self._grouped:
+            node_item.setFlag(QtWidgets.QGraphicsItem.ItemIsMovable, False)
+            node_item.setFlag(QtWidgets.QGraphicsItem.ItemIsSelectable, True)
         self._node_items[component] = node_item
         self._label_items.append(text)
         self._node_label_items.append((text, node_item))
@@ -1459,146 +1904,76 @@ class NetworkTopologyView:
         if sy < 1e-9:
             sy = 1.0
 
+        if self._grouped or self._selected_items:
+            scale = min(1.0, (self.NODE_WIDTH - 8) * sx / max(1, text_rect.width()),
+                        (self.NODE_HEIGHT - 4) * sy / max(1, text_rect.height()))
+            text_item.setScale(scale)
+            text_item.setVisible(scale >= 0.45)
+            text_rect = text_item.mapRectToParent(text_rect)
+        else:
+            text_item.setScale(1.0)
+            text_item.setVisible(sx >= 0.48)
         dx = 0.5 * text_rect.width() / sx
         dy = 0.5 * text_rect.height() / sy
         text_item.setPos(center.x() - dx, center.y() - dy)
 
-    def _compute_edge_segment(self, src_component, dst_component, src, dst):
-        line = QtCore.QLineF(src, dst)
-        if line.length() < 1.0:
-            return None
+    def _prepare_routes(self, edges):
+        """Fan connections out in neighbor order on both sides of each node."""
+        self._horizontal_runs = []
+        self._ports = {}
+        for side in (0, 1):
+            by_node = {}
+            for edge in edges:
+                by_node.setdefault(edge[side], []).append(edge)
+            for node, group in by_node.items():
+                rect = self._node_rects[node]
+                group.sort(key=lambda e: self._node_rects[e[1-side]].center().y())
+                step = min(10, (rect.height() - 14) / max(1, len(group) - 1))
+                for i, edge in enumerate(group):
+                    offset = i - (len(group) - 1) / 2
+                    y = rect.center().y() + offset * step
+                    self._ports[edge, side] = QtCore.QPointF(
+                        rect.right() if side == 0 else rect.left(), y)
 
-        # Compute start and end points of the edge segment
-        src_rect = self._node_rects.get(src_component)
-        dst_rect = self._node_rects.get(dst_component)
-        if src_rect is None or dst_rect is None:
-            return None
+    @staticmethod
+    def _nearest_lane(preferred, intervals):
+        """Find the nearest free coordinate outside a union of open intervals."""
+        lower = upper = preferred
+        for lo, hi in sorted(intervals, reverse=True):
+            if lo < lower < hi:
+                lower = lo
+        for lo, hi in sorted(intervals):
+            if lo < upper < hi:
+                upper = hi
+        return min((lower, upper), key=lambda value: abs(value - preferred))
 
-        start = self._ray_exit_rect(src_rect, src, dst)
-        end = self._ray_exit_rect(dst_rect, dst, src)
-        if QtCore.QLineF(start, end).length() < 1.0:
-            return None
+    def _compute_edge_path(self, edge, route_offset):
+        """Use the gutters next to the ports and a clear horizontal channel."""
+        start, end = self._ports[edge, 0], self._ports[edge, 1]
+        x0, y0 = start.x(), start.y()
+        x1, y1 = end.x(), end.y()
+        gap = x1 - x0
+        offset = max(-24, min(24, route_offset))
+        point = QtCore.QPointF
+        # Adjacent layers need only one vertical segment in their shared gap.
+        if 36 <= gap <= self.PID_LAYER_X_SPACING - self.NODE_WIDTH + 1:
+            x = (x0 + x1) / 2 + max(18-gap/2, min(gap/2-18, offset))
+            return self._simplify_path([start, point(x, y0), point(x, y1), end])
 
-        return start, end
-
-    def _compute_edge_path(self, src_component, dst_component, src, dst, route_offset=0.0, is_feedback=False):
-        segment = self._compute_edge_segment(src_component, dst_component, src, dst)
-        if segment is None:
-            return None
-
-        start, end = segment
-        src_rect = self._node_rects.get(src_component)
-        dst_rect = self._node_rects.get(dst_component)
-        if src_rect is None or dst_rect is None:
-            return [start, end]
-
-        if is_feedback:
-            return self._loopback_path(src_rect, dst_rect, src, dst)
-
-        start, end, start_side, end_side = self._preferred_anchors(src_rect, dst_rect, src, dst)
-        path_points = self._orthogonal_path(
-            start,
-            end,
-            route_offset=route_offset,
-            start_side=start_side,
-            end_side=end_side,
-        )
-        if start_side in ("left", "right") and end_side in ("left", "right"):
-            path_points = self._reroute_path_around_nodes(
-                path_points,
-                start,
-                end,
-                src_component,
-                dst_component,
-                route_offset=route_offset,
-            )
-        if len(path_points) < 2:
-            return [start, end]
-        return path_points
-
-    def _reroute_path_around_nodes(self, path_points, start, end, src_component, dst_component, route_offset=0.0):
-        """Reroute H-V-H paths when their jog cuts through neighboring nodes."""
-        if len(path_points) < 2:
-            return path_points
-        if abs(start.y() - end.y()) < 1e-9:
-            return path_points
-
-        obstacle_rects = []
-        margin = self.EDGE_NODE_AVOID_MARGIN
-        for component, rect in self._node_rects.items():
-            if component is src_component or component is dst_component:
-                continue
-            obstacle_rects.append(self._expand_rect(rect, margin))
-
-        if not obstacle_rects:
-            return path_points
-        if not self._path_intersects_rects(path_points, obstacle_rects):
-            return path_points
-
-        x_base = (start.x() + end.x()) * 0.5 + route_offset
-        if end.x() >= start.x():
-            x_min, x_max = start.x(), end.x()
-            x_base = max(x_min, min(x_base, x_max))
-        else:
-            x_min, x_max = end.x(), start.x()
-            x_base = max(x_min, min(x_base, x_max))
-
-        clearance = max(self.EDGE_ORTH_CLEARANCE, self.EDGE_ORTH_CLEARANCE + 0.25 * abs(route_offset))
-        lane_step = max(8.0, self.EDGE_ROUTE_LANE_SPACING)
-
-        candidate_xs = [x_base]
-        vertical_probe_start = QtCore.QPointF(x_base, start.y())
-        vertical_probe_end = QtCore.QPointF(x_base, end.y())
-        for rect in obstacle_rects:
-            if self._segment_intersects_rect(vertical_probe_start, vertical_probe_end, rect):
-                candidate_xs.append(rect.left() - clearance)
-                candidate_xs.append(rect.right() + clearance)
-
-        for i in range(1, 8):
-            delta = i * lane_step
-            candidate_xs.append(x_base - delta)
-            candidate_xs.append(x_base + delta)
-
-        unique_candidate_xs = []
-        for x_val in candidate_xs:
-            if all(abs(x_val - existing) > 1e-9 for existing in unique_candidate_xs):
-                unique_candidate_xs.append(x_val)
-
-        best_path = path_points
-        best_score = self._edge_path_obstacle_score(best_path, obstacle_rects, x_base, x_base, x_min, x_max)
-        for x_mid in unique_candidate_xs:
-            candidate_path = self._simplify_path(
-                [
-                    start,
-                    QtCore.QPointF(x_mid, start.y()),
-                    QtCore.QPointF(x_mid, end.y()),
-                    end,
-                ]
-            )
-            score = self._edge_path_obstacle_score(candidate_path, obstacle_rects, x_mid, x_base, x_min, x_max)
-            if score < best_score:
-                best_score = score
-                best_path = candidate_path
-
-        return best_path
-
-    def _edge_path_obstacle_score(self, path_points, obstacle_rects, x_mid, x_base, x_min, x_max):
-        score = 0.0
-        total_length = 0.0
-        for seg_start, seg_end in self._path_segments(path_points):
-            total_length += QtCore.QLineF(seg_start, seg_end).length()
-            for rect in obstacle_rects:
-                if self._segment_intersects_rect(seg_start, seg_end, rect):
-                    score += self.EDGE_NODE_INTERSECTION_PENALTY
-
-        if x_mid < x_min:
-            score += 2000.0 + 50.0 * (x_min - x_mid)
-        elif x_mid > x_max:
-            score += 2000.0 + 50.0 * (x_mid - x_max)
-
-        score += 0.02 * total_length
-        score += 0.25 * abs(x_mid - x_base)
-        return score
+        out_x = x0 + 30 + offset * 0.5
+        in_x = x1 - 30 + offset * 0.5
+        left, right = sorted((out_x, in_x))
+        blocked = [(r.top() - 10, r.bottom() + 10) for r in self._node_rects.values()
+                   if r.left() - 6 < right and r.right() + 6 > left]
+        blocked.extend((y - 7, y + 7) for a, b, y in self._horizontal_runs
+                       if a < right and b > left)
+        # Prefer a three-segment path, then the shortest clear detour.
+        y = next((v for v in (y0, y1) if not any(a < v < b for a, b in blocked)), None)
+        if y is None:
+            y = self._nearest_lane((y0 + y1) / 2, blocked)
+        self._horizontal_runs.append((left, right, y))
+        return self._simplify_path([start, point(out_x, y0), point(out_x, y),
+                                    point(in_x, y), point(in_x, y1), end])
 
     def _path_intersects_rects(self, path_points, rects):
         for seg_start, seg_end in self._path_segments(path_points):
@@ -1606,96 +1981,6 @@ class NetworkTopologyView:
                 if self._segment_intersects_rect(seg_start, seg_end, rect):
                     return True
         return False
-
-    def _loopback_path(self, src_rect, dst_rect, src_center, dst_center):
-        """Route a return edge below the process spine (P&ID loopback convention)."""
-        clearance = self.EDGE_ORTH_CLEARANCE
-        start = QtCore.QPointF(src_rect.right(), src_center.y())
-        end = QtCore.QPointF(dst_rect.left(), dst_center.y())
-        x_out = src_rect.right() + clearance
-        x_in = dst_rect.left() - clearance
-        loopback_y = self._layout_loopback_y
-        path = [
-            start,
-            QtCore.QPointF(x_out, src_center.y()),
-            QtCore.QPointF(x_out, loopback_y),
-            QtCore.QPointF(x_in, loopback_y),
-            QtCore.QPointF(x_in, dst_center.y()),
-            end,
-        ]
-        return self._simplify_path(path)
-
-    @classmethod
-    def _preferred_anchors(cls, src_rect, dst_rect, src_center, dst_center):
-        dx = dst_center.x() - src_center.x()
-        dy = dst_center.y() - src_center.y()
-
-        # Choose side pairs from the dominant center-to-center axis so arrows can
-        # enter/exit from top/bottom when vertical separation is larger.
-        if abs(dx) >= abs(dy):
-            if dx >= 0.0:
-                start = QtCore.QPointF(src_rect.right(), src_center.y())
-                end = QtCore.QPointF(dst_rect.left(), dst_center.y())
-                return start, end, "right", "left"
-            start = QtCore.QPointF(src_rect.left(), src_center.y())
-            end = QtCore.QPointF(dst_rect.right(), dst_center.y())
-            return start, end, "left", "right"
-
-        if dy >= 0.0:
-            start = QtCore.QPointF(src_center.x(), src_rect.bottom())
-            end = QtCore.QPointF(dst_center.x(), dst_rect.top())
-            return start, end, "bottom", "top"
-
-        start = QtCore.QPointF(src_center.x(), src_rect.top())
-        end = QtCore.QPointF(dst_center.x(), dst_rect.bottom())
-        return start, end, "top", "bottom"
-
-    @classmethod
-    def _orthogonal_path(cls, start, end, route_offset=0.0, start_side=None, end_side=None):
-        """Build orthogonal paths for horizontal, vertical, or mixed side anchors."""
-        dx = end.x() - start.x()
-        dy = end.y() - start.y()
-
-        # Degenerate: already a straight horizontal or vertical line.
-        if abs(dy) < 1e-9 or abs(dx) < 1e-9:
-            return [start, end]
-
-        horizontal_sides = {"left", "right"}
-        vertical_sides = {"top", "bottom"}
-        if start_side in horizontal_sides and end_side in horizontal_sides:
-            # H-V-H: place a vertical jog column between anchors.
-            x_mid = (start.x() + end.x()) * 0.5 + route_offset
-            if dx > 0:
-                x_mid = max(start.x(), min(x_mid, end.x()))
-            else:
-                x_mid = min(start.x(), max(x_mid, end.x()))
-            return cls._simplify_path([
-                start,
-                QtCore.QPointF(x_mid, start.y()),
-                QtCore.QPointF(x_mid, end.y()),
-                end,
-            ])
-
-        if start_side in vertical_sides and end_side in vertical_sides:
-            # V-H-V: place a horizontal jog row between anchors.
-            y_mid = (start.y() + end.y()) * 0.5 + route_offset
-            if dy > 0:
-                y_mid = max(start.y(), min(y_mid, end.y()))
-            else:
-                y_mid = min(start.y(), max(y_mid, end.y()))
-            return cls._simplify_path([
-                start,
-                QtCore.QPointF(start.x(), y_mid),
-                QtCore.QPointF(end.x(), y_mid),
-                end,
-            ])
-
-        # Mixed side pair: emit a single L elbow preserving the start-side axis.
-        if start_side in horizontal_sides:
-            corner = QtCore.QPointF(end.x(), start.y())
-        else:
-            corner = QtCore.QPointF(start.x(), end.y())
-        return cls._simplify_path([start, corner, end])
 
     @staticmethod
     def _simplify_path(path_points):
@@ -1758,6 +2043,7 @@ class NetworkTopologyView:
         if len(path_points) < 2:
             return
 
+        items = self._edge_items[edge_key] = []
         segments = self._path_segments(path_points)
         n_segments = len(segments)
         if is_selected:
@@ -1767,7 +2053,7 @@ class NetworkTopologyView:
                 glow_item = self.scene.addLine(QtCore.QLineF(seg_start, seg_end), glow_pen)
                 glow_item.setZValue(0.8)
         for segment_index, (seg_start, seg_end) in enumerate(segments):
-            self.scene.addLine(QtCore.QLineF(seg_start, seg_end), line_pen)
+            items.append(self.scene.addLine(QtCore.QLineF(seg_start, seg_end), line_pen))
 
             # Always allow selection, but only allow dragging on internal segments
             is_endpoint = (segment_index == 0 or segment_index == n_segments - 1)
@@ -1789,14 +2075,17 @@ class NetworkTopologyView:
             )
 
             # Disable movement for endpoint segments (selection only)
-            if is_endpoint:
+            if is_endpoint or self._grouped:
                 drag_item.setFlags(QtWidgets.QGraphicsItem.ItemIsSelectable)
 
+            drag_item._tooltip_builder = lambda: self._build_tooltip_html(
+                src_object_label, dst_object_label, edge_connections)
+            drag_item.setAcceptHoverEvents(True)
             self.scene.addItem(drag_item)
 
         arrow_start = path_points[-2]
         arrow_end = path_points[-1]
-        self._draw_arrowhead(arrow_start, arrow_end)
+        items.append(self._draw_arrowhead(arrow_start, arrow_end))
 
         path = QtGui.QPainterPath()
         path.moveTo(path_points[0])
@@ -1825,6 +2114,7 @@ class NetworkTopologyView:
                     return
 
             view._on_item_selected('edge', ek)
+            view._fit_selection()
             event.accept()
 
         hit_item.mousePressEvent = mousePressEvent
@@ -1835,7 +2125,7 @@ class NetworkTopologyView:
         # Edge labels are drawn in a separate pass after fitInView.
 
     def _draw_edge_label(self, edge_key, start, end, edge_connections, src_object_label, dst_object_label, own_segments=None):
-        if not self.show_connection_labels or not edge_connections:
+        if self._grouped or not self.show_connection_labels or not edge_connections:
             return
 
         display_labels = [
@@ -2152,6 +2442,12 @@ class NetworkTopologyView:
         if scale_mean < 1e-9:
             scale_mean = 1.0
 
+        if len(self._groups) > self.OVERVIEW_EDGE_LIMIT:
+            # Explicitly requested dense labels use a fixed offset to bound work.
+            return QtCore.QRectF(center.x() + nx * 12 / scale_mean - text_rect.width() / 2,
+                                 center.y() + ny * 12 / scale_mean - text_rect.height() / 2,
+                                 text_rect.width(), text_rect.height())
+
         # Search offsets in pixel-sized increments for zoom-stable spacing.
         base_offset = 12.0 / scale_mean
         step = 12.0 / scale_mean
@@ -2246,6 +2542,12 @@ class NetworkTopologyView:
 
     @staticmethod
     def _segment_intersects_rect(seg_start, seg_end, rect):
+        # Orthogonal routes only need inclusive interval tests.
+        x, y, u, v = seg_start.x(), seg_start.y(), seg_end.x(), seg_end.y()
+        if x == u:
+            return rect.left() <= x <= rect.right() and max(y, v) >= rect.top() and min(y, v) <= rect.bottom()
+        if y == v:
+            return rect.top() <= y <= rect.bottom() and max(x, u) >= rect.left() and min(x, u) <= rect.right()
         if rect.contains(seg_start) or rect.contains(seg_end):
             return True
 
@@ -2364,9 +2666,13 @@ class NetworkTopologyView:
         arrow_item = self.scene.addPolygon(polygon, pen, brush)
         arrow_item.setZValue(1.6)
         arrow_item.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+        return arrow_item
 
     def _on_node_drag_finished(self, comp, new_center):
         """Record the dragged position and schedule a full redraw."""
+        if self._grouped or new_center == self._node_rects[comp].center():
+            self._fit_selection()
+            return
         if self._snap_to_grid_enabled:
             new_center = self._snap_point_to_grid(new_center)
         layout_key = self._component_layout_keys.get(comp)
@@ -2376,6 +2682,9 @@ class NetworkTopologyView:
         QtCore.QTimer.singleShot(0, self._draw_topology)
 
     def _on_edge_segment_drag_finished(self, edge_key, segment_index, delta):
+        if self._grouped or not delta:
+            self._fit_selection()
+            return
         path_points = self._rendered_edge_paths.get(edge_key)
         if path_points is None or len(path_points) < 4:
             QtCore.QTimer.singleShot(0, self._draw_topology)
@@ -2481,6 +2790,7 @@ class NetworkTopologyView:
         return QtGui.QIcon(pixmap)
 
     def _on_item_selected(self, item_type, item_key):
+        self._focus = None
         modifiers = QtWidgets.QApplication.keyboardModifiers()
 
         if modifiers & QtCore.Qt.ControlModifier:
@@ -2497,13 +2807,12 @@ class NetworkTopologyView:
         if self._color_combo is not None:
             self._color_combo.setEnabled(len(self._selected_items) > 0)
 
-        # avoid redraw during drag
+        self._update_inspector()
         if not QtWidgets.QApplication.mouseButtons() & QtCore.Qt.LeftButton:
-            QtCore.QTimer.singleShot(0, self._draw_topology)
-
+            self._fit_selection()
 
     def _on_item_deselected(self):
-        if not self._selected_items:
+        if not self._selected_items and self._signals.currentItem() is None:
             return
 
         self._selected_items.clear()
@@ -2511,17 +2820,17 @@ class NetworkTopologyView:
         if self._color_combo is not None:
             self._color_combo.setEnabled(False)
 
-        # Always redraw, but delay slightly so we don't interfere with the click event
-        QtCore.QTimer.singleShot(10, self._draw_topology)
+        self._focus = None
+        self._update_inspector()
 
     def save_layout(self, path):
         """Save current node positions to a JSON layout file."""
         positions_data = {}
-        for comp, rect in self._node_rects.items():
-            layout_key = self._component_layout_keys.get(comp)
-            if layout_key is None:
-                continue
-            center = rect.center()
+        for comp, layout_key in self._component_layout_key_map(self._ordered_nodes).items():
+            if self._grouped:
+                center = QtCore.QPointF(*self._override_positions[layout_key])
+            else:
+                center = self._node_rects[comp].center()
             positions_data[layout_key] = {"x": center.x(), "y": center.y()}
 
         edge_paths_data = {
@@ -2619,6 +2928,7 @@ class NetworkTopologyView:
         self._node_color_overrides = dict(self._initial_node_color_overrides)
         self._edge_color_overrides = dict(self._initial_edge_color_overrides)
         self._selected_items = set()  # (type, key)
+        self._focus = None
         if self._color_combo is not None:
             self._color_combo.setEnabled(False)
         self._draw_topology(refit_view=True)

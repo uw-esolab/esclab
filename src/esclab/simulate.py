@@ -1190,7 +1190,7 @@ class Model:
         save_svg=False,
         path_base=None,
         include_subnetworks=True,
-        show_connection_labels=True,
+        show_connection_labels=None,
         tab_title="Connections",
         show_live=True,
         layout_file=None,
@@ -1211,7 +1211,8 @@ class Model:
         include_subnetworks : bool, optional
             Whether to draw bounding boxes around identified subnetworks. Default is True.
         show_connection_labels : bool, optional
-            Whether to display port names on the connection edges. Default is True.
+            Port names are shown in the inspector by default. Pass True to
+            also draw legacy labels on the ungrouped graph.
         tab_title : str, optional
             Title for the graph tab. Default is "Connections".
         show_live : bool, optional
