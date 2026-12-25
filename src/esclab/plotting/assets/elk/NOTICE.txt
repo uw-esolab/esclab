@@ -1,0 +1,5 @@
+elkjs 0.10.0 by Ulf Rueegg and contributors, Eclipse Layout Kernel.
+The unmodified bundled JavaScript is distributed under EPL-2.0 (LICENSE.md).
+Source is available under EPL-2.0 from https://github.com/kieler/elkjs
+and https://github.com/eclipse-elk/elk (release 0.10.0).
+Distribution: https://registry.npmjs.org/elkjs/-/elkjs-0.10.0.tgz

@@ -57,37 +57,6 @@ def test_add_network_graph_requires_path_for_export():
         raise AssertionError("Expected ValueError when save_png=True without path_base")
 
 
-def test_pid_flow_layered_y_positions_spread_branches_and_recenter_merge():
-    # Layer 0: s
-    # Layer 1: split -> a, b
-    # Layer 2: merge -> m
-    s = object()
-    a = object()
-    b = object()
-    m = object()
-
-    layer_buckets = {
-        0: [s],
-        1: [a, b],
-        2: [m],
-    }
-    reverse_adjacency = {
-        s: set(),
-        a: {s},
-        b: {s},
-        m: {a, b},
-    }
-
-    y = NetworkTopologyView._compute_layered_y_positions(
-        layer_buckets, reverse_adjacency, adjacency={s: [a, b], a: [m], b: [m], m: []},
-        layers={s: 0, a: 1, b: 1, m: 2}, y_spacing=100.0,
-        order_index={s: 0, a: 1, b: 2, m: 3})
-
-    assert y[a] < y[b]
-    assert (y[b] - y[a]) >= 100.0
-    assert abs(y[m] - 0.0) < 1e-9
-
-
 def test_orthogonal_intersections_include_boundary_and_reversed_lines():
     from pyqtgraph.Qt import QtCore
 
@@ -113,9 +82,11 @@ def test_overview_inspects_signals_without_rerouting(monkeypatch, tmp_path):
     model.add_network_graph(show_tab=False)
     try:
         detail = NetworkTopologyView(model, show_connection_labels=True)
+        detail.wait_for_layout()
         assert len(detail._edge_label_links) == 2
         monkeypatch.setattr(NetworkTopologyView, "OVERVIEW_EDGE_LIMIT", 1)
         view = NetworkTopologyView(model)
+        view.wait_for_layout()
         assert not view._edge_label_links
         assert view._detail.isHidden()
         assert view._table.rowCount() == 3
@@ -174,6 +145,7 @@ def test_overview_inspects_signals_without_rerouting(monkeypatch, tmp_path):
         path = tmp_path / "network.json"
         view.save_layout(path)
         restored = NetworkTopologyView(model, layout_file=path, show_connection_labels=True)
+        restored.wait_for_layout()
         assert len(restored._edge_label_links) == 2
         assert restored._node_rects == view._node_rects
 
@@ -184,16 +156,21 @@ def test_overview_inspects_signals_without_rerouting(monkeypatch, tmp_path):
         cycle.connect(cycle.b.outlet, cycle.a.inlet)
         cycle.add_network_graph(show_tab=False)
         graph = NetworkTopologyView(cycle)
+        graph.wait_for_layout()
         assert graph._level.prefix() == ""
         assert not graph._level.keyboardTracking()
         graph._group_toggle.setChecked(True)
+        graph.wait_for_layout()
         assert len(graph._members) == 1
         graph._zoom_level(1, graph.view.viewport().rect().center())
+        graph.wait_for_layout()
         assert len(graph._members) == 2
         assert graph._feedback_edge_pairs == cycle._network_analysis['back_edges']
         graph._level.setValue(0)
+        graph.wait_for_layout()
         assert not graph._auto.isChecked()
         graph._group_toggle.setChecked(False)
+        graph.wait_for_layout()
         assert len(graph._members) == 2
 
         class Mixer(_Pipe):
@@ -210,7 +187,9 @@ def test_overview_inspects_signals_without_rerouting(monkeypatch, tmp_path):
         plant.connect(plant.pipe.outlet, plant.sink.inlet)
         plant.add_network_graph(show_tab=False)
         grouped = NetworkTopologyView(plant)
+        grouped.wait_for_layout()
         grouped._group_toggle.setChecked(True)
+        grouped.wait_for_layout()
         rep = grouped._representative[plant.mix]
         grouped._on_item_selected("node", grouped._component_layout_keys[rep])
         assert grouped._detail.isHidden()
@@ -244,15 +223,19 @@ def test_nested_tear_levels_follow_existing_execution_order():
     ]
 
 
-def test_detour_avoids_intervening_node_on_straight_run():
-    from pyqtgraph.Qt import QtCore
+def test_elk_geometry_and_cache():
+    from esclab.plotting import OnlinePlotter
+    from esclab.plotting.network_topology import request_layout
 
-    view = NetworkTopologyView.__new__(NetworkTopologyView)
-    view._node_rects = {i: QtCore.QRectF(250 * i, 0, 140, 35) for i in range(3)}
-    view._prepare_routes([(0, 2), (2, 0), (1, 1)])
-    for edge in [(0, 2), (2, 0), (1, 1)]:
-        path = view._compute_edge_path(edge, 0)
-        assert len(path) >= 4
-        assert all(a.x() == b.x() or a.y() == b.y() for a, b in zip(path, path[1:]))
-        if edge != (1, 1):
-            assert not view._path_intersects_rects(path, [view._node_rects[1]])
+    OnlinePlotter.build_window()
+    edges = ((0, 1), (1, 2), (2, 0), (0, 2), (2, 2))
+    job = request_layout(4, edges, 140, 35)
+    centers, routes = job.result(timeout=30)
+    assert request_layout(4, edges, 140, 35) is job
+    assert len(set(centers.values())) == 4
+    assert set(routes) == set(edges)
+    for (src, dst), points in routes.items():
+        assert all(x == u or y == v for (x, y), (u, v) in zip(points, points[1:]))
+        for node, (x, y) in [(src, points[0]), (dst, points[-1])]:
+            cx, cy = centers[node]
+            assert abs(x - cx) == 70 or abs(y - cy) == 17.5

@@ -46,7 +46,7 @@ testpaths = ["tests"]
 addopts = "-v"
 
 [tool.setuptools.package-data]
-"esclab.plotting" = ["assets/*.png", "assets/*.svg"]
+"esclab.plotting" = ["assets/*.png", "assets/*.svg", "assets/elk/*"]
 
 [project.optional-dependencies]
 dev = [

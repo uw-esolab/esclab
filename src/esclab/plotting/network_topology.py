@@ -1,3 +1,7 @@
+from concurrent.futures import Future
+from functools import lru_cache
+from pathlib import Path
+
 import json
 import math
 import re
@@ -7,7 +11,96 @@ import os, sys
 import numpy as np
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
+from PyQt5.QtCore import QEventLoop, QRunnable, QThreadPool
+from PyQt5.QtQml import QJSEngine
 from esclab.plotting.online_plotter import OnlinePlotter
+
+
+def _evaluate(engine, source):
+    result = engine.evaluate(source)
+    if result.isError():
+        raise RuntimeError(f"{result.toString()} at {result.property('stack').toString()}")
+    return result
+
+
+def _layout(count, edges, width, height):
+    graph = {
+        "id": "root",
+        "layoutOptions": {
+            "elk.algorithm": "layered",
+            "elk.direction": "RIGHT",
+            "elk.edgeRouting": "ORTHOGONAL",
+            "elk.spacing.nodeNode": "18",
+            "elk.layered.spacing.nodeNodeBetweenLayers": "35",
+            "elk.spacing.edgeEdge": "8",
+            "elk.layered.spacing.edgeEdgeBetweenLayers": "8",
+        },
+        "children": [{"id": f"n{i}", "width": width, "height": height} for i in range(count)],
+        "edges": [{"id": f"e{i}", "sources": [f"n{a}"], "targets": [f"n{b}"]}
+                  for i, (a, b) in enumerate(edges)],
+    }
+    # No browser globals: elkjs chooses its in-process worker. Its async
+    # message queue needs setTimeout and Qt's promise microtask processing.
+    engine = QJSEngine()
+    _evaluate(engine, """
+        var global = this, tasks = [], output = '', failure = '';
+        function setTimeout(fn) { tasks.push(fn); }
+        var console = {log:function(){}, warn:function(){}, error:function(){}};
+    """)
+    bundle = Path(__file__).with_name("assets") / "elk" / "elk.bundled.js"
+    _evaluate(engine, bundle.read_text(encoding="utf-8"))
+    engine.globalObject().setProperty("input", json.dumps(graph))
+    _evaluate(engine, """
+        var elk = new ELK();
+        elk.layout(JSON.parse(input)).then(
+            function(g) { output = JSON.stringify(g); },
+            function(err) { failure = String(err); });
+    """)
+    loop = QEventLoop()
+    for _ in range(100):
+        loop.processEvents()
+        _evaluate(engine, "while (tasks.length) tasks.shift()()")
+        error = engine.globalObject().property("failure").toString()
+        if error:
+            raise RuntimeError(error)
+        result = engine.globalObject().property("output").toString()
+        if result:
+            break
+    else:
+        raise RuntimeError("ELK did not complete the layout")
+
+    data = json.loads(result)
+    centers = {int(n["id"][1:]): (n["x"] + width / 2, n["y"] + height / 2)
+               for n in data["children"]}
+    paths = {}
+    for edge in data["edges"]:
+        section, = edge["sections"]
+        points = [section["startPoint"], *section.get("bendPoints", ()), section["endPoint"]]
+        paths[edges[int(edge["id"][1:])]] = tuple((p["x"], p["y"]) for p in points)
+    if len(centers) != count or len(paths) != len(edges):
+        raise RuntimeError("Incomplete ELK geometry")
+    return centers, paths
+
+
+class _LayoutJob(QRunnable):
+    def __init__(self, future, args):
+        super().__init__()
+        self.future = future
+        self.args = args
+
+    def run(self):
+        try:
+            self.future.set_result(_layout(*self.args))
+        except Exception as exc:
+            self.future.set_exception(RuntimeError(str(exc)))
+
+
+@lru_cache(maxsize=48)
+def request_layout(count, edges, width, height):
+    """Share in-flight and completed geometry without retaining model objects."""
+    future = Future()
+    QThreadPool.globalInstance().start(_LayoutJob(future, (count, edges, width, height)))
+    return future
 
 
 def _tear_levels(sccs, adjacency):
@@ -284,8 +377,6 @@ class NetworkTopologyView:
     RECT_COLOR = (60, 180, 200)
     INITIAL_VIEW_FIT_MARGIN = 18.0
     INITIAL_VIEW_SCALE_BOOST = 1.0
-    LAYOUT_ASPECT_STRETCH_TRIGGER = 1.00
-    MAX_VERTICAL_LAYOUT_STRETCH = 1.50
     CONNECTION_LABEL_SEPARATOR = "→"
     # Alternative if preferred: "▶"
     LEADER_MID_BAND_MIN = 0.40
@@ -293,14 +384,6 @@ class NetworkTopologyView:
     LEADER_BIAS_T_LOW = 0.35
     LEADER_BIAS_T_HIGH = 1-LEADER_BIAS_T_LOW
     LABEL_LINE_OVERLAP_PENALTY = 900.0
-    PID_LAYER_X_SPACING = 250.0
-    PID_LAYER_Y_SPACING = 120.0
-    PID_BARYCENTRIC_SWEEPS = 4
-    EDGE_ORTH_CLEARANCE = 18.0
-    EDGE_ROUTE_LANE_SPACING = 12.0
-    EDGE_ROUTE_LAYER_CHANNEL_SPACING = 10.0
-    EDGE_NODE_AVOID_MARGIN = 6.0
-    EDGE_NODE_INTERSECTION_PENALTY = 10000.0
     OVERRIDE_PATH_MAX_SEGMENTS = 8
     OVERRIDE_PATH_MAX_LENGTH_FACTOR = 2.75
     SNAP_GRID_SIZE_PX = 20.0
@@ -347,10 +430,6 @@ class NetworkTopologyView:
         self._edge_label_links = []
         self._edge_label_link_by_item = {}
         self._connector_segments = []
-        self._layout_layers = {}
-        self._edge_route_offsets = {}
-        self._feedback_edge_pairs = set()
-        self._layout_target_aspect = None
         self._last_graph_fit_rect = None
         self._pending_refit = False
         self._snap_to_grid_enabled = True
@@ -451,7 +530,65 @@ class NetworkTopologyView:
 
         if layout_file is not None:
             self._load_layout_file(layout_file)
-        self._draw_topology(refit_view=True)
+        self._layout_timer = QtCore.QTimer(self.view)
+        self._layout_timer.setInterval(25)
+        self._layout_timer.timeout.connect(self._finish_layout)
+        self._splitter = splitter
+        self._layout_ready = False
+        self._zoom_anchor = None
+        self._request_layout(refit=True)
+
+    def _request_layout(self, refit):
+        self._grouped = self._group_toggle.isChecked()
+        self.NODE_WIDTH = 240 if self._grouped else type(self).NODE_WIDTH
+        self.NODE_HEIGHT = 60 if self._grouped else type(self).NODE_HEIGHT
+        parts = self._levels[self._level.value()] if self._grouped else self._levels[-1]
+        self._members = {part[0]: part for part in parts}
+        self._representative = {c: part[0] for part in parts for c in part}
+        self._display_groups = {}
+        for (src, dst), group in self._groups.items():
+            a, b = self._representative[src], self._representative[dst]
+            if a is b and len(self._members[a]) > 1:
+                continue
+            self._display_groups.setdefault((a, b), []).extend(group)
+        # The solver's backward edges define feedback, independent of ELK's geometry.
+        self._feedback_edge_pairs = {(a, b) for a, b in self._display_groups
+                                     if self._rank[a] >= self._rank[b]}
+        self._ids = {c: i for i, c in enumerate(self._members)}
+        edges = tuple((self._ids[a], self._ids[b]) for a, b in self._display_groups)
+        self._layout_future = request_layout(len(parts), edges, self.NODE_WIDTH, self.NODE_HEIGHT)
+        self._layout_refit = refit
+        self._layout_error = None
+        if self._layout_future.done():
+            self._finish_layout()
+        else:
+            self._summary.setText("Computing ELK layout...")
+            self._splitter.setEnabled(False)
+            self._toolbar.setEnabled(False)
+            self._layout_timer.start()
+
+    def _finish_layout(self):
+        if not self._layout_future.done():
+            return
+        self._layout_timer.stop()
+        try:
+            self._centers, self._routes = self._layout_future.result()
+        except Exception as exc:
+            self._layout_error = exc
+            self._summary.setText(f"ELK layout failed: {exc}")
+            return
+        self._splitter.setEnabled(True)
+        self._toolbar.setEnabled(not self._grouped)
+        self._draw_topology(refit_view=self._layout_refit)
+        if self._zoom_anchor:
+            anchor, point = self._zoom_anchor
+            center = self.view.mapToScene(self.view.viewport().rect().center())
+            target = self._node_rects[self._representative[anchor]].center()
+            self.view.centerOn(center + target - self.view.mapToScene(point))
+            self._zoom_anchor = None
+        if self._layout_ready:
+            return
+        self._layout_ready = True
         QtCore.QTimer.singleShot(0, self._on_post_init_refit)
         self._capture_initial_layout_state()
         # Use the rendered baseline as the active editable state so the first
@@ -459,6 +596,12 @@ class NetworkTopologyView:
         self._override_positions = self._clone_position_overrides(self._initial_override_positions)
         self._edge_path_overrides = self._clone_edge_path_overrides(self._initial_edge_path_overrides)
         self._edge_label_overrides = self._clone_edge_label_overrides(self._initial_edge_label_overrides)
+
+    def wait_for_layout(self, timeout=60):
+        """Synchronize explicit exports and callers needing immediate geometry."""
+        self._layout_future.result(timeout=timeout)
+        if self._layout_timer.isActive():
+            self._finish_layout()
 
     def _build_inspector(self):
         panel = QtWidgets.QWidget()
@@ -634,10 +777,8 @@ class NetworkTopologyView:
             here = self.view.mapToScene(point)
             anchor = min(self._node_rects, key=lambda c:
                          (self._node_rects[c].center() - here).manhattanLength())
+            self._zoom_anchor = anchor, point
             self._change_grouping(refit=False)
-            center = self.view.mapToScene(self.view.viewport().rect().center())
-            target = self._node_rects[self._representative[anchor]].center()
-            self.view.centerOn(center + target - self.view.mapToScene(point))
 
     def _change_grouping(self, checked=None, *, refit=True):
         grouped = self._group_toggle.isChecked()
@@ -647,7 +788,7 @@ class NetworkTopologyView:
         self._focus = None
         self._selected_items.clear()
         self._color_combo.setEnabled(False)
-        self._draw_topology(refit_view=refit)
+        self._request_layout(refit)
 
     def _show_all(self):
         self._on_item_deselected()
@@ -693,7 +834,7 @@ class NetworkTopologyView:
             self._jump_to_node(target)
 
     def _refresh_details(self):
-        if not self._detail.isVisible():
+        if self._layout_timer.isActive() or not self._detail.isVisible():
             return
         item = self._signals.currentItem()
         if item is not None and item.data(QtCore.Qt.UserRole)[1] is not None:
@@ -895,6 +1036,8 @@ class NetworkTopologyView:
         self._draw_topology()
 
     def _draw_topology(self, refit_view=False):
+        if self._layout_timer.isActive() or self._layout_error:
+            return
         self.scene.clear()
         self._label_items = []
         self._node_label_items = []
@@ -906,35 +1049,17 @@ class NetworkTopologyView:
         self._edge_label_links = []
         self._edge_label_link_by_item = {}
         self._connector_segments = []
-        self._layout_layers = {}
-        self._edge_route_offsets = {}
-        self._feedback_edge_pairs = set()
         analysis = self.model._network_analysis
         if analysis is None:
             return
 
-        self._grouped = self._group_toggle.isChecked()
-        # Condensed nodes need space for the pivot name and member count.
-        self.NODE_WIDTH = 240 if self._grouped else type(self).NODE_WIDTH
-        self.NODE_HEIGHT = 60 if self._grouped else type(self).NODE_HEIGHT
-        self.PID_LAYER_X_SPACING = 340 if self._grouped else type(self).PID_LAYER_X_SPACING
-        parts = self._levels[self._level.value()] if self._grouped else self._levels[-1]
-        self._members = {part[0]: part for part in parts}
-        self._representative = {c: part[0] for part in parts for c in part}
         components = list(self._members)
         if not components:
             return
-        self._component_layout_keys = self._component_layout_key_map(self._ordered_nodes)
-        self._component_layout_keys = {c: self._component_layout_keys[c] for c in components}
-        self._display_groups = {}
-        for (src, dst), group in self._groups.items():
-            a, b = self._representative[src], self._representative[dst]
-            if a is b and len(self._members[a]) > 1:
-                continue
-            self._display_groups.setdefault((a, b), []).extend(group)
-        display = {'edges': [(a, b, None, None) for a, b in self._display_groups]}
-        positions = self._component_positions_pid_flow(components, display)
-        positions = self._stretch_layout_for_viewport(positions)
+        keys = self._component_layout_key_map(self._ordered_nodes)
+        self._component_layout_keys = {c: keys[c] for c in components}
+        original = {c: QtCore.QPointF(*self._centers[i]) for c, i in self._ids.items()}
+        positions = dict(original)
         for comp in components:
             key = self._component_layout_keys.get(comp)
             if not self._grouped and key in self._override_positions:
@@ -943,7 +1068,6 @@ class NetworkTopologyView:
         edge_connections_by_pair = self._display_groups
         self._edge_items = {}
         edge_set = sorted(edge_connections_by_pair.keys(), key=lambda pair: (pair[0].name, pair[1].name))
-        self._edge_route_offsets = self._compute_edge_route_offsets(edge_set)
 
         plan_colors = self._plan_color_map(analysis) if self.include_subnetworks else {}
 
@@ -956,11 +1080,18 @@ class NetworkTopologyView:
                 color = QtGui.QColor(49, 82, 144)
             self._draw_node(comp, positions[comp], label_map[comp], color)
 
-        self._prepare_routes(edge_set)
         edge_draw_data = []
         for src, dst in edge_set:
             is_feedback = (src, dst) in self._feedback_edge_pairs
-            auto_path_points = self._compute_edge_path((src, dst), self._edge_route_offsets[src, dst])
+            route = self._routes[self._ids[src], self._ids[dst]]
+            auto_path_points = [QtCore.QPointF(x, y) for x, y in route]
+            if positions[src] != original[src] or positions[dst] != original[dst]:
+                # Preserve ELK port offsets when a saved or dragged node moves.
+                moved = self._copy_path_points(auto_path_points)
+                moved[0] += positions[src] - original[src]
+                moved[-1] += positions[dst] - original[dst]
+                auto_path_points = self._reanchor_override_path(moved, moved)
+                auto_path_points = self._orthogonalize_path(auto_path_points)
             if auto_path_points is None or len(auto_path_points) < 2:
                 continue
             edge_key = self._edge_layout_key(src, dst)
@@ -1081,48 +1212,6 @@ class NetworkTopologyView:
     def _on_view_resized(self):
         if self._pending_refit and self._last_graph_fit_rect is not None:
             self._fit_view_to_graph(self._last_graph_fit_rect)
-
-    def _stretch_layout_for_viewport(self, positions):
-        """Vertically stretch wide layouts so they better fill the viewport.
-
-        The layered process layout can be much wider than tall, which leaves
-        large unused vertical space after fit-in-view. Stretching y around the
-        layout centroid improves initial screen utilization while preserving left
-        to right ordering and relative vertical ranks.
-        """
-        if not positions or len(positions) < 2:
-            return positions
-
-        xs = [point.x() for point in positions.values()]
-        ys = [point.y() for point in positions.values()]
-        width = (max(xs) - min(xs)) + self.NODE_WIDTH
-        height = (max(ys) - min(ys)) + self.NODE_HEIGHT
-        if width <= 1e-9 or height <= 1e-9:
-            return positions
-
-        graph_aspect = width / height
-        if self._layout_target_aspect is None:
-            viewport = self.view.viewport().size()
-            viewport_width = max(1, viewport.width())
-            viewport_height = max(1, viewport.height())
-            target_aspect = viewport_width / viewport_height
-            if target_aspect <= 1e-9:
-                target_aspect = 16.0 / 9.0
-            self._layout_target_aspect = float(target_aspect)
-        target_aspect = self._layout_target_aspect
-
-        if graph_aspect <= target_aspect * self.LAYOUT_ASPECT_STRETCH_TRIGGER:
-            return positions
-
-        stretch = min(self.MAX_VERTICAL_LAYOUT_STRETCH, graph_aspect / target_aspect)
-        if stretch <= 1.0:
-            return positions
-
-        y_center = 0.5 * (max(ys) + min(ys))
-        return {
-            comp: QtCore.QPointF(point.x(), y_center + (point.y() - y_center) * stretch)
-            for comp, point in positions.items()
-        }
 
     def apply_font_size(self):
         # Re-layout edge labels so collision avoidance stays valid after font changes.
@@ -1444,408 +1533,6 @@ class NetworkTopologyView:
             return name.split(".", 1)[1]
         return name
 
-    def _component_positions_pid_flow(self, components, analysis):
-        if not components:
-            return {}
-
-        order_index = {component: idx for idx, component in enumerate(components)}
-        nodes = list(components)
-        adjacency, reverse_adjacency = self._build_unique_adjacency(nodes, analysis, order_index)
-        if all(len(neighbors) == 0 for neighbors in adjacency.values()):
-            # No edges: arrange in a single row.
-            return {comp: QtCore.QPointF(i * self.PID_LAYER_X_SPACING, 0.0) for i, comp in enumerate(components)}
-
-        # Every visible group is contiguous in the execution order.
-        feedback_edges = {(a, b) for a in nodes for b in adjacency[a]
-                          if order_index[a] >= order_index[b]}
-        self._feedback_edge_pairs = set(feedback_edges)
-        reduced_adjacency, reduced_reverse = self._reduce_adjacency(adjacency, reverse_adjacency, feedback_edges)
-        layers = self._assign_layers(nodes, reduced_reverse, reduced_adjacency, order_index)
-        # Bring late-feeding sources forward, keeping every dependency ordered.
-        for node in reversed(nodes):
-            if not reduced_reverse[node] and reduced_adjacency[node]:
-                layers[node] = min(layers[d] for d in reduced_adjacency[node]) - 1
-        self._layout_layers = dict(layers)
-        layer_buckets = self._initial_layer_buckets(nodes, layers, order_index)
-        self._barycentric_reorder(layer_buckets, layers, reduced_adjacency, reduced_reverse, order_index)
-
-        max_height = max(len(layer_nodes) for layer_nodes in layer_buckets.values())
-        y_spacing = self.PID_LAYER_Y_SPACING
-        if max_height >= 8:
-            y_spacing *= 0.9
-        if max_height >= 12:
-            y_spacing *= 0.85
-
-        layer_y_positions = self._compute_layered_y_positions(
-            layer_buckets,
-            reduced_reverse,
-            reduced_adjacency,
-            layers,
-            y_spacing,
-            order_index,
-        )
-
-        positions = {}
-        for layer_id in sorted(layer_buckets):
-            layer_nodes = layer_buckets[layer_id]
-            for rank, component in enumerate(layer_nodes):
-                x = layer_id * self.PID_LAYER_X_SPACING
-                y = layer_y_positions.get(component)
-                if y is None:
-                    n_layer = len(layer_nodes)
-                    y = (rank - (n_layer - 1) * 0.5) * y_spacing
-                positions[component] = QtCore.QPointF(x, y)
-
-        return positions
-
-    @staticmethod
-    def _compute_layered_y_positions(layer_buckets, reverse_adjacency, adjacency, layers, y_spacing, order_index):
-        y_positions = {}
-
-        for layer_id in sorted(layer_buckets):
-            layer_nodes = list(layer_buckets[layer_id])
-            if not layer_nodes:
-                continue
-
-            n_layer = len(layer_nodes)
-            default_targets = {
-                node: (idx - (n_layer - 1) * 0.5) * y_spacing
-                for idx, node in enumerate(layer_nodes)
-            }
-
-            targets = []
-            for rank_index, node in enumerate(layer_nodes):
-                preds = [pred for pred in reverse_adjacency[node] if pred in y_positions]
-                if preds:
-                    pred_mean = sum(y_positions[pred] for pred in preds) / float(len(preds))
-
-                    branch_targets = []
-                    for pred in sorted(preds, key=lambda item: order_index[item]):
-                        pred_y = y_positions[pred]
-                        siblings = [
-                            child
-                            for child in adjacency[pred]
-                            if layers.get(child) == layer_id
-                        ]
-                        siblings.sort(key=lambda item: order_index[item])
-                        if len(siblings) > 1 and node in siblings:
-                            sibling_rank = siblings.index(node) - (len(siblings) - 1) * 0.5
-                            branch_targets.append(pred_y + sibling_rank * y_spacing)
-                        else:
-                            branch_targets.append(pred_y)
-
-                    branch_mean = sum(branch_targets) / float(len(branch_targets))
-                    target = 0.65 * branch_mean + 0.20 * pred_mean + 0.15 * default_targets[node]
-                else:
-                    target = default_targets[node]
-                targets.append((target, rank_index, node))
-
-            targets.sort(key=lambda item: (item[0], item[1]))
-
-            assigned = []
-            assigned_targets = []
-            for target, _rank_index, node in targets:
-                y_val = target
-                if assigned and y_val - assigned[-1][0] < y_spacing:
-                    y_val = assigned[-1][0] + y_spacing
-                assigned.append((y_val, node))
-                assigned_targets.append(target)
-
-            center_target = sum(assigned_targets) / float(len(assigned_targets))
-            center_assigned = sum(y for y, _node in assigned) / float(len(assigned))
-            shift = center_target - center_assigned
-
-            for y_val, node in assigned:
-                y_positions[node] = y_val + shift
-
-        if len(y_positions) > 1:
-            y_vals = list(y_positions.values())
-            y_min = min(y_vals)
-            y_max = max(y_vals)
-            current_span = y_max - y_min
-            target_span = y_spacing * max(2.0, min(12.0, 1.5 + 0.75 * math.sqrt(len(y_positions))))
-
-            if current_span > 1e-9 and current_span < target_span:
-                center = 0.5 * (y_min + y_max)
-                scale = target_span / current_span
-                for node in list(y_positions.keys()):
-                    y_positions[node] = center + (y_positions[node] - center) * scale
-            elif current_span <= 1e-9:
-                # Degenerate case: all nodes collapsed into one y-level.
-                for node in y_positions:
-                    layer_id = layers.get(node, 0)
-                    y_positions[node] = ((layer_id % 5) - 2.0) * (0.5 * y_spacing)
-
-        return y_positions
-
-    def _compute_edge_route_offsets(self, edge_set):
-        outgoing = {}
-        incoming = {}
-        for src, dst in edge_set:
-            outgoing.setdefault(src, []).append(dst)
-            incoming.setdefault(dst, []).append(src)
-
-        out_rank = {
-            src: self._centered_rank_map(sorted(dsts, key=lambda comp: comp.name))
-            for src, dsts in outgoing.items()
-        }
-        in_rank = {
-            dst: self._centered_rank_map(sorted(srcs, key=lambda comp: comp.name))
-            for dst, srcs in incoming.items()
-        }
-
-        layer_pair_edges = {}
-        for src, dst in edge_set:
-            src_layer = self._layout_layers.get(src, 0)
-            dst_layer = self._layout_layers.get(dst, 0)
-            layer_pair_edges.setdefault((src_layer, dst_layer), []).append((src, dst))
-
-        pair_rank = {}
-        for pair_key, edges in layer_pair_edges.items():
-            sorted_edges = sorted(edges, key=lambda edge: (edge[0].name, edge[1].name))
-            n_edges = len(sorted_edges)
-            for idx, edge in enumerate(sorted_edges):
-                pair_rank[edge] = idx - (n_edges - 1) * 0.5
-
-        offsets = {}
-        for src, dst in edge_set:
-            src_rank = out_rank.get(src, {}).get(dst, 0.0)
-            dst_rank = in_rank.get(dst, {}).get(src, 0.0)
-            base = (src_rank + dst_rank) * self.EDGE_ROUTE_LANE_SPACING
-            base += pair_rank.get((src, dst), 0.0) * self.EDGE_ROUTE_LAYER_CHANNEL_SPACING
-
-            src_layer = self._layout_layers.get(src, 0)
-            dst_layer = self._layout_layers.get(dst, 0)
-            if dst_layer <= src_layer:
-                # Backward/cycle edges get a larger offset lane to avoid stacking.
-                if abs(base) < 1e-9:
-                    base = self.EDGE_ROUTE_LANE_SPACING
-                base *= 1.4
-
-            offsets[(src, dst)] = base
-
-        return offsets
-
-    @staticmethod
-    def _centered_rank_map(items):
-        n_items = len(items)
-        return {item: idx - (n_items - 1) * 0.5 for idx, item in enumerate(items)}
-
-    @staticmethod
-    def _build_unique_adjacency(nodes, analysis, order_index):
-        adjacency = {node: set() for node in nodes}
-        reverse_adjacency = {node: set() for node in nodes}
-        dedupe = set()
-
-        for src, dst, _source_output, _destination_input in analysis.get("edges", []):
-            if src not in adjacency or dst not in adjacency:
-                continue
-            key = (order_index[src], order_index[dst])
-            if key in dedupe:
-                continue
-            dedupe.add(key)
-            adjacency[src].add(dst)
-            reverse_adjacency[dst].add(src)
-
-        return adjacency, reverse_adjacency
-
-    @staticmethod
-    def _reduce_adjacency(adjacency, reverse_adjacency, feedback_edges):
-        reduced_adjacency = {node: set() for node in adjacency}
-        reduced_reverse = {node: set() for node in reverse_adjacency}
-
-        for src, neighbors in adjacency.items():
-            for dst in neighbors:
-                if (src, dst) in feedback_edges:
-                    continue
-                reduced_adjacency[src].add(dst)
-                reduced_reverse[dst].add(src)
-
-        return reduced_adjacency, reduced_reverse
-
-    @staticmethod
-    def _assign_layers(nodes, reverse_adjacency, adjacency, order_index):
-        in_degree = {node: len(reverse_adjacency[node]) for node in nodes}
-        queue = [node for node in nodes if in_degree[node] == 0]
-        queue.sort(key=lambda item: order_index[item])
-
-        topo_order = []
-        while queue:
-            node = queue.pop(0)
-            topo_order.append(node)
-            for neighbor in sorted(adjacency[node], key=lambda item: order_index[item]):
-                in_degree[neighbor] -= 1
-                if in_degree[neighbor] == 0:
-                    queue.append(neighbor)
-            queue.sort(key=lambda item: order_index[item])
-
-        if len(topo_order) < len(nodes):
-            emitted = set(topo_order)
-            topo_order.extend(node for node in nodes if node not in emitted)
-
-        layers = {node: 0 for node in nodes}
-        for node in topo_order:
-            preds = reverse_adjacency[node]
-            if preds:
-                layers[node] = max(layers[pred] + 1 for pred in preds)
-        return layers
-
-    @staticmethod
-    def _initial_layer_buckets(nodes, layers, order_index):
-        buckets = {}
-        for node in nodes:
-            buckets.setdefault(layers[node], []).append(node)
-        for layer_id in buckets:
-            buckets[layer_id].sort(key=lambda item: order_index[item])
-        return buckets
-
-    def _barycentric_reorder(self, layer_buckets, layers, adjacency, reverse_adjacency, order_index):
-        max_layer = max(layer_buckets) if layer_buckets else -1
-        if max_layer <= 0:
-            return
-
-        for _ in range(self.PID_BARYCENTRIC_SWEEPS):
-            for layer_id in range(1, max_layer + 1):
-                previous_layer = layer_buckets.get(layer_id - 1, [])
-                if not previous_layer:
-                    continue
-                previous_rank = {node: idx for idx, node in enumerate(previous_layer)}
-                self._reorder_layer(
-                    layer_buckets,
-                    layer_id,
-                    previous_rank,
-                    reverse_adjacency,
-                    layers,
-                    layer_id - 1,
-                    order_index,
-                )
-
-            for layer_id in range(max_layer - 1, -1, -1):
-                next_layer = layer_buckets.get(layer_id + 1, [])
-                if not next_layer:
-                    continue
-                next_rank = {node: idx for idx, node in enumerate(next_layer)}
-                self._reorder_layer(
-                    layer_buckets,
-                    layer_id,
-                    next_rank,
-                    adjacency,
-                    layers,
-                    layer_id + 1,
-                    order_index,
-                )
-
-            self._local_swap_improvement(layer_buckets, layers, adjacency, reverse_adjacency)
-
-    @staticmethod
-    def _reorder_layer(layer_buckets, layer_id, neighbor_rank, connectivity, layers, expected_neighbor_layer, order_index):
-        layer_nodes = list(layer_buckets.get(layer_id, []))
-        if len(layer_nodes) <= 1:
-            return
-
-        old_rank = {node: idx for idx, node in enumerate(layer_nodes)}
-
-        def barycenter(node):
-            neighbors = [
-                neighbor
-                for neighbor in connectivity[node]
-                if layers.get(neighbor) == expected_neighbor_layer and neighbor in neighbor_rank
-            ]
-            if not neighbors:
-                return float(old_rank[node])
-            return float(sum(neighbor_rank[neighbor] for neighbor in neighbors)) / float(len(neighbors))
-
-        layer_nodes.sort(key=lambda node: (barycenter(node), old_rank[node], order_index[node]))
-        layer_buckets[layer_id] = layer_nodes
-
-    def _local_swap_improvement(self, layer_buckets, layers, adjacency, reverse_adjacency):
-        if not layer_buckets:
-            return
-
-        for layer_id in sorted(layer_buckets):
-            layer_nodes = list(layer_buckets[layer_id])
-            if len(layer_nodes) <= 2:
-                continue
-
-            improved = True
-            while improved:
-                improved = False
-                idx = 0
-                while idx < len(layer_nodes) - 1:
-                    base_score = self._layer_crossing_score(
-                        layer_id,
-                        layer_nodes,
-                        layer_buckets,
-                        layers,
-                        adjacency,
-                        reverse_adjacency,
-                    )
-
-                    candidate_nodes = list(layer_nodes)
-                    candidate_nodes[idx], candidate_nodes[idx + 1] = candidate_nodes[idx + 1], candidate_nodes[idx]
-                    candidate_score = self._layer_crossing_score(
-                        layer_id,
-                        candidate_nodes,
-                        layer_buckets,
-                        layers,
-                        adjacency,
-                        reverse_adjacency,
-                    )
-
-                    if candidate_score < base_score:
-                        layer_nodes = candidate_nodes
-                        improved = True
-                    idx += 1
-
-            layer_buckets[layer_id] = layer_nodes
-
-    @staticmethod
-    def _layer_crossing_score(layer_id, layer_nodes, layer_buckets, layers, adjacency, reverse_adjacency):
-        rank_current = {node: idx for idx, node in enumerate(layer_nodes)}
-        score = 0
-
-        prev_nodes = layer_buckets.get(layer_id - 1, [])
-        if prev_nodes:
-            rank_prev = {node: idx for idx, node in enumerate(prev_nodes)}
-            edge_pairs = []
-            for src in prev_nodes:
-                for dst in adjacency[src]:
-                    if layers.get(dst) == layer_id and dst in rank_current:
-                        edge_pairs.append((rank_prev[src], rank_current[dst]))
-            score += NetworkTopologyView._count_pair_crossings(edge_pairs)
-
-        next_nodes = layer_buckets.get(layer_id + 1, [])
-        if next_nodes:
-            rank_next = {node: idx for idx, node in enumerate(next_nodes)}
-            edge_pairs = []
-            for src in layer_nodes:
-                for dst in adjacency[src]:
-                    if layers.get(dst) == layer_id + 1 and dst in rank_next:
-                        edge_pairs.append((rank_current[src], rank_next[dst]))
-            score += NetworkTopologyView._count_pair_crossings(edge_pairs)
-
-            # Also consider reverse links from next layer to current for coupled graphs.
-            edge_pairs = []
-            for dst in layer_nodes:
-                for src in reverse_adjacency[dst]:
-                    if layers.get(src) == layer_id + 1 and src in rank_next:
-                        edge_pairs.append((rank_current[dst], rank_next[src]))
-            score += NetworkTopologyView._count_pair_crossings(edge_pairs)
-
-        return score
-
-    @staticmethod
-    def _count_pair_crossings(edge_pairs):
-        crossings = 0
-        n = len(edge_pairs)
-        for i in range(n):
-            a1, b1 = edge_pairs[i]
-            for j in range(i + 1, n):
-                a2, b2 = edge_pairs[j]
-                if (a1 - a2) * (b1 - b2) < 0:
-                    crossings += 1
-        return crossings
-
     @staticmethod
     def _ideal_text_color(rgb):
         r, g, b = rgb
@@ -1916,71 +1603,6 @@ class NetworkTopologyView:
         dx = 0.5 * text_rect.width() / sx
         dy = 0.5 * text_rect.height() / sy
         text_item.setPos(center.x() - dx, center.y() - dy)
-
-    def _prepare_routes(self, edges):
-        """Fan connections out in neighbor order on both sides of each node."""
-        self._horizontal_runs = []
-        self._ports = {}
-        for side in (0, 1):
-            by_node = {}
-            for edge in edges:
-                by_node.setdefault(edge[side], []).append(edge)
-            for node, group in by_node.items():
-                rect = self._node_rects[node]
-                group.sort(key=lambda e: self._node_rects[e[1-side]].center().y())
-                step = min(10, (rect.height() - 14) / max(1, len(group) - 1))
-                for i, edge in enumerate(group):
-                    offset = i - (len(group) - 1) / 2
-                    y = rect.center().y() + offset * step
-                    self._ports[edge, side] = QtCore.QPointF(
-                        rect.right() if side == 0 else rect.left(), y)
-
-    @staticmethod
-    def _nearest_lane(preferred, intervals):
-        """Find the nearest free coordinate outside a union of open intervals."""
-        lower = upper = preferred
-        for lo, hi in sorted(intervals, reverse=True):
-            if lo < lower < hi:
-                lower = lo
-        for lo, hi in sorted(intervals):
-            if lo < upper < hi:
-                upper = hi
-        return min((lower, upper), key=lambda value: abs(value - preferred))
-
-    def _compute_edge_path(self, edge, route_offset):
-        """Use the gutters next to the ports and a clear horizontal channel."""
-        start, end = self._ports[edge, 0], self._ports[edge, 1]
-        x0, y0 = start.x(), start.y()
-        x1, y1 = end.x(), end.y()
-        gap = x1 - x0
-        offset = max(-24, min(24, route_offset))
-        point = QtCore.QPointF
-        # Adjacent layers need only one vertical segment in their shared gap.
-        if 36 <= gap <= self.PID_LAYER_X_SPACING - self.NODE_WIDTH + 1:
-            x = (x0 + x1) / 2 + max(18-gap/2, min(gap/2-18, offset))
-            return self._simplify_path([start, point(x, y0), point(x, y1), end])
-
-        out_x = x0 + 30 + offset * 0.5
-        in_x = x1 - 30 + offset * 0.5
-        left, right = sorted((out_x, in_x))
-        blocked = [(r.top() - 10, r.bottom() + 10) for r in self._node_rects.values()
-                   if r.left() - 6 < right and r.right() + 6 > left]
-        blocked.extend((y - 7, y + 7) for a, b, y in self._horizontal_runs
-                       if a < right and b > left)
-        # Prefer a three-segment path, then the shortest clear detour.
-        y = next((v for v in (y0, y1) if not any(a < v < b for a, b in blocked)), None)
-        if y is None:
-            y = self._nearest_lane((y0 + y1) / 2, blocked)
-        self._horizontal_runs.append((left, right, y))
-        return self._simplify_path([start, point(out_x, y0), point(out_x, y),
-                                    point(in_x, y), point(in_x, y1), end])
-
-    def _path_intersects_rects(self, path_points, rects):
-        for seg_start, seg_end in self._path_segments(path_points):
-            for rect in rects:
-                if self._segment_intersects_rect(seg_start, seg_end, rect):
-                    return True
-        return False
 
     @staticmethod
     def _simplify_path(path_points):
@@ -2825,6 +2447,7 @@ class NetworkTopologyView:
 
     def save_layout(self, path):
         """Save current node positions to a JSON layout file."""
+        self.wait_for_layout()
         positions_data = {}
         for comp, layout_key in self._component_layout_key_map(self._ordered_nodes).items():
             if self._grouped:
@@ -2934,6 +2557,7 @@ class NetworkTopologyView:
         self._draw_topology(refit_view=True)
 
     def export_png(self, path):
+        self.wait_for_layout()
         image = QtGui.QImage(self.view.viewport().size(), QtGui.QImage.Format_ARGB32)
         image.fill(QtGui.QColor("white"))
         painter = QtGui.QPainter(image)
@@ -2942,6 +2566,7 @@ class NetworkTopologyView:
         image.save(path)
 
     def export_svg(self, path):
+        self.wait_for_layout()
         try:
             from PyQt5.QtSvg import QSvgGenerator
         except Exception as exc:
