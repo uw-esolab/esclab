@@ -68,6 +68,34 @@ def flush_deletions():
     settle()
 
 
+@pytest.mark.parametrize("tiled", [False, True])
+def test_tooltip_flips_at_window_edges_even_for_same_sample(model, monkeypatch, tiled):
+    model.add_plotter(1., tab_title="A")
+    if tiled:
+        model.add_plotter(2., tab_title="B")
+        model.set_plotter_tiles()
+    model.step()
+    window = OnlinePlotter.main_window
+    window.resize(620, 440)
+    window.move(20, 20)
+    settle()
+    p = model._plotters[0]
+    OnlinePlotter.set_plot_tooltip(True)
+    bounds = QtCore.QRect(window.mapToGlobal(QtCore.QPoint()), window.size())
+    bounds = bounds.intersected(window.screen().availableGeometry())
+    hover = [p.ax1.vb.sceneBoundingRect().center()]
+    for corner in (bounds.topLeft(), bounds.topRight(), bounds.bottomLeft(), bounds.bottomRight()):
+        monkeypatch.setattr(QtGui.QCursor, "pos", lambda: corner)
+        p._on_strip_mouse_move(hover)
+        assert p._tip_label.isVisible()
+        assert bounds.contains(p._tip_label.geometry())
+        assert not p._tip_label.geometry().contains(corner)
+    p._hide_tooltip()
+    p._on_strip_mouse_move([p.ax_iter.vb.sceneBoundingRect().center()], status_only=tiled)
+    assert "Iterations" in p._tip_label.text()
+    assert bounds.contains(p._tip_label.geometry())
+
+
 def test_partial_destruction_retires_grid(model):
     model.add_plotter(1., tab_title="A")
     model.add_plotter(2., 3., tab_title="B")

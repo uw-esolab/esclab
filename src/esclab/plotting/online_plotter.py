@@ -1633,6 +1633,34 @@ class OnlinePlotter:
         self._tooltip_vline.hide()
         self._tooltip_last_idx = -1
 
+    def _position_tooltip(self):
+        """Keep the entire tooltip inside the plot window and usable screen."""
+        cursor = QtGui.QCursor.pos()
+        window = self.win.window()
+        bounds = QtCore.QRect(window.mapToGlobal(QtCore.QPoint()), window.size())
+        screen = QtGui.QGuiApplication.screenAt(cursor)
+        if screen is not None:
+            bounds = bounds.intersected(screen.availableGeometry())
+        if bounds.isEmpty():
+            self._tip_label.hide()
+            return
+
+        label = self._tip_label
+        size = label.sizeHint().boundedTo(bounds.size())
+        if label.size() != size:
+            label.resize(size)
+
+        def place(pos, start, end, extent):
+            offset = 16
+            preferred = pos + offset
+            if preferred + extent > end:
+                preferred = pos - offset - extent
+            return max(start, min(preferred, end - extent))
+
+        label.move(place(cursor.x(), bounds.x(), bounds.x() + bounds.width(), label.width()),
+                   place(cursor.y(), bounds.y(), bounds.y() + bounds.height(), label.height()))
+        label.show()
+
     def _on_strip_mouse_move(self, args, *, status_only=False):
         scene_pos = args[0]
 
@@ -1674,10 +1702,8 @@ class OnlinePlotter:
         else:
             self._tooltip_vline.hide()
 
-        cursor_pos = QtGui.QCursor.pos()
-        self._tip_label.move(cursor_pos.x() + 16, cursor_pos.y() + 16)
-
         if idx == self._tooltip_last_idx and self._tip_label.isVisible():
+            self._position_tooltip()
             return
         self._tooltip_last_idx = idx
 
@@ -1713,8 +1739,7 @@ class OnlinePlotter:
         tooltip_font.setPointSizeF(self.plot_font_size)
         self._tip_label.setFont(tooltip_font)
         self._tip_label.setText(text)
-        self._tip_label.adjustSize()
-        self._tip_label.show()
+        self._position_tooltip()
 
     def _stop_follow(self):
         for p in self._linked_plots:
