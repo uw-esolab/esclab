@@ -378,9 +378,12 @@ model.add_plotter([model.storage.charge], [model.storage.flow_in],
 ```
 
 The top toolbar uses compact icons with short descriptions on hover.
-From left to right, these increase/decrease font size, follow the latest data,
+From left to right, these increase/decrease font size and line width, follow the latest data,
 show cursor values, fit all data, save a PNG, and switch the background.
 Tiled mode adds the legend visibility icon. Active toggles stay highlighted.
+The line-width controls multiply every data trace's current width by 1.1 or
+0.9 per click, preserving relative thicknesses. They include array means and
+realizations across all tabs. Deferred plots inherit the accumulated scale.
 
 The toolbar's half-filled circle icon (**Toggle white background**) switches all data plots between
 white backgrounds with black axes, labels, and icons, and black backgrounds

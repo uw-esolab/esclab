@@ -328,6 +328,46 @@ def test_hidden_secondary_axis_does_not_reserve_column_space(model):
 
 
 @pytest.mark.parametrize("tiled", [False, True])
+@pytest.mark.parametrize("mode", ["spaghetti", "indices", "fill_between"])
+def test_relative_line_width_buttons_include_lazy_and_deferred_traces(model, tiled, mode):
+    model = make_stateful_model(vector=True)
+    config = dict(mode=mode, mean_width=3., spaghetti_width=0.5,
+                  indices=[0, 1])
+    for title, live in (("Live", True), ("Deferred", False)):
+        model.add_plotter(model.a_reservoir.result, model.z_source.signal,
+                          tab_title=title, show_live=live, line_weights=[2., 4.],
+                          line_styles=["--", ":"], array_config=config)
+    if tiled:
+        model.set_plotter_tiles()
+    controls = OnlinePlotter.tab_widget.controls
+    buttons = [controls.itemAt(i).widget() for i in range(controls.count())
+               if controls.itemAt(i).widget() is not None]
+    up = next(b for b in buttons if b.toolTip() == "Increase line widths by 10%")
+    down = next(b for b in buttons if b.toolTip() == "Decrease line widths by 10%")
+    # Scale before array artists exist, then again after they have been drawn.
+    up.click()
+    model.step()
+    down.click()
+    live, deferred = model._plotters
+    deferred._finalize()
+    for p in (live, deferred):
+        mean_width = 2. if mode == "indices" else 3.
+        assert p.y1_lines[0].opts["pen"].widthF() == pytest.approx(mean_width * 1.1 * 0.9)
+        assert p.y2_lines[0].opts["pen"].widthF() == pytest.approx(4 * 1.1 * 0.9)
+        assert p.y1_lines[0].opts["pen"].style() == QtCore.Qt.DashLine
+        assert p.y2_lines[0].opts["pen"].style() == QtCore.Qt.DotLine
+        members, _ = p._array_artists[0]
+        expected = (0.5 if mode == "spaghetti" else 2.) * 1.1 * 0.9
+        assert all(line.opts["pen"].widthF() == pytest.approx(expected) for _, line in members)
+    before = QtGui.QPen(live.y1_lines[0].opts["pen"])
+    up.click()
+    assert live.y1_lines[0].opts["pen"].widthF() == pytest.approx(before.widthF() * 1.1)
+    assert live.y1_lines[0].opts["pen"].color() == before.color()
+    live.log_step(model.time)
+    assert live.y1_lines[0].opts["pen"].widthF() == pytest.approx(before.widthF() * 1.1)
+
+
+@pytest.mark.parametrize("tiled", [False, True])
 def test_background_button_updates_foregrounds_without_changing_lines(model, tiled):
     model.add_plotter(1., 2., tab_title="A")
     model.add_plotter(3., tab_title="B")

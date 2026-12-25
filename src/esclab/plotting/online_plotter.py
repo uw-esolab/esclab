@@ -24,11 +24,12 @@ def plotter_button(symbol, description, *, checkable=False):
         icon = QtGui.QIcon()
         for mode, role in ((QtGui.QIcon.Normal, QtGui.QPalette.Active),
                            (QtGui.QIcon.Disabled, QtGui.QPalette.Disabled)):
-            pixmap = QtGui.QPixmap(48, 48)
-            pixmap.setDevicePixelRatio(2)
+            pixmap = QtGui.QPixmap(80, 80)
+            pixmap.setDevicePixelRatio(4)
             pixmap.fill(QtCore.Qt.transparent)
             painter = QtGui.QPainter(pixmap)
             painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.scale(20 / 24, 20 / 24)
             color = button.palette().color(role, QtGui.QPalette.ButtonText)
             painter.setPen(QtGui.QPen(color, 1.5, QtCore.Qt.SolidLine,
                                      QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
@@ -47,6 +48,20 @@ def _draw_toolbar_symbol(painter, symbol, color):
         painter.drawLine(16, 7, 22, 7)
         if symbol == 'font_up':
             painter.drawLine(19, 4, 19, 10)
+    elif symbol in ('line_up', 'line_down'):
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(color)
+        for y, width in ((3, 1.5), (8, 2), (13, 3), (19, 4)):
+            painter.drawRoundedRect(QtCore.QRectF(2, y, 20, width), width / 2, width / 2)
+        # Clear space around the overlaid sign so it remains legible on any
+        # toolbar background.
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_Clear)
+        painter.drawEllipse(QtCore.QRectF(12, 0, 12, 12))
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver)
+        painter.setPen(QtGui.QPen(color, 1.5, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(15, 6, 21, 6)
+        if symbol == 'line_up':
+            painter.drawLine(18, 3, 18, 9)
     elif symbol == 'follow':
         painter.drawLine(3, 12, 17, 12)
         painter.drawLine(12, 7, 17, 12)
@@ -333,6 +348,13 @@ class OnlinePlotter:
         font_down_button = plotter_button('font_down', "Decrease font size")
         controls_layout.addWidget(font_up_button)
         controls_layout.addWidget(font_down_button)
+        line_up_button = plotter_button('line_up', "Increase line widths by 10%")
+        line_down_button = plotter_button('line_down', "Decrease line widths by 10%")
+        controls_layout.addWidget(line_up_button)
+        controls_layout.addWidget(line_down_button)
+        tab_widget.line_width_scale = 1.0
+        line_up_button.clicked.connect(lambda: cls.adjust_line_widths(1.1))
+        line_down_button.clicked.connect(lambda: cls.adjust_line_widths(0.9))
         follow_button = plotter_button('follow', "Follow latest data", checkable=True)
         follow_button.setChecked(True)
         controls_layout.addWidget(follow_button)
@@ -655,6 +677,7 @@ class OnlinePlotter:
         self.line_colors = self._series_options(line_colors, nseries, 'line_colors')
         # Validate before creating windows, including for deferred plotters.
         self._line_options = [self._make_line_options(i) for i in range(nseries)]
+        self._line_width_scale = 1.0
         self._timestep = 1.0
 
         # Pre-allocated numpy buffers, doubled on overflow; the initial size is
@@ -898,6 +921,7 @@ class OnlinePlotter:
         self.apply_font_size()
         self.ax1.vb.sigRangeChangedManually.connect(self._on_range_changed_manually)
         self._setup_strip_tooltip()
+        self._scale_line_widths(OnlinePlotter.tab_widget.line_width_scale / self._line_width_scale)
         if OnlinePlotter.tab_widget.light_background is not None:
             self._apply_background(OnlinePlotter.tab_widget.light_background)
 
@@ -1073,6 +1097,45 @@ class OnlinePlotter:
         self._update_axis_legend_buttons()
         if self.tiles is not None:
             self.tiles.update_controls()
+
+    @classmethod
+    def adjust_line_widths(cls, factor):
+        """Scale all data traces, preserving their individual widths and styles."""
+        if cls.tab_widget is None:
+            return
+        cls.tab_widget.line_width_scale *= factor
+        for plotter in cls.instances:
+            plotter._scale_line_widths(factor)
+
+    def _scale_line_widths(self, factor):
+        if factor == 1:
+            return
+
+        def scaled_pen(pen):
+            if pen is None:
+                return None
+            pen = qtg.mkPen(pen)
+            if pen.style() != QtCore.Qt.NoPen:
+                pen.setWidthF((pen.widthF() or 1.0) * factor)
+            return pen
+
+        self._line_width_scale *= factor
+        # Keep settings used by lazily created array artists in sync too.
+        for options in self._line_options:
+            options['pen'] = scaled_pen(options['pen'])
+        for config in self.array_config:
+            config['spaghetti_width'] *= factor
+            if config['mean_width'] is not None:
+                config['mean_width'] *= factor
+        lines = self.y1_lines + self.y2_lines
+        for members, _ in self._array_artists.values():
+            lines += [line for _, line in members]
+        for line in lines:
+            line.setPen(scaled_pen(line.opts['pen']))
+        for legend in (self.legend_y1, self.legend_y2):
+            if legend is not None:
+                for sample, _ in legend.items:
+                    sample.update()
 
     @classmethod
     def set_plot_background(cls, light):
