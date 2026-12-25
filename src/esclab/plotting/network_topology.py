@@ -901,6 +901,9 @@ class NetworkTopologyView:
             font = item.font()
             font.setBold(True)
             item.setFont(font)
+            if title.startswith(("Inputs (", "Outputs (")):
+                item.setBackground(QtGui.QColor("#4d4d4d"))
+                item.setForeground(QtGui.QColor("white"))
             item.setFlags(QtCore.Qt.NoItemFlags)
         elif index is not None:
             item.setToolTip("Click for details. Double-click to visit " + self._names[target])
