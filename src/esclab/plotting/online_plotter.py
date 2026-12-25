@@ -10,6 +10,77 @@ from matplotlib.axes._base import _process_plot_format
 from matplotlib.colors import is_color_like, to_rgba
 from matplotlib.markers import MarkerStyle
 
+
+def plotter_button(symbol, description, *, checkable=False):
+    button = QtWidgets.QPushButton()
+    button.setFixedSize(30, 30)
+    button.setIconSize(QtCore.QSize(20, 20))
+    button.setToolTip(description)
+    button.setAccessibleName(description)
+    button.setCheckable(checkable)
+    if symbol == 'save':
+        icon = button.style().standardIcon(QtWidgets.QStyle.SP_DialogSaveButton)
+    else:
+        icon = QtGui.QIcon()
+        for mode, role in ((QtGui.QIcon.Normal, QtGui.QPalette.Active),
+                           (QtGui.QIcon.Disabled, QtGui.QPalette.Disabled)):
+            pixmap = QtGui.QPixmap(48, 48)
+            pixmap.setDevicePixelRatio(2)
+            pixmap.fill(QtCore.Qt.transparent)
+            painter = QtGui.QPainter(pixmap)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            color = button.palette().color(role, QtGui.QPalette.ButtonText)
+            painter.setPen(QtGui.QPen(color, 1.5, QtCore.Qt.SolidLine,
+                                     QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
+            _draw_toolbar_symbol(painter, symbol, color)
+            painter.end()
+            icon.addPixmap(pixmap, mode)
+    button.setIcon(icon)
+    return button
+
+
+def _draw_toolbar_symbol(painter, symbol, color):
+    if symbol in ('font_up', 'font_down'):
+        painter.drawLine(2, 20, 8, 4)
+        painter.drawLine(8, 4, 14, 20)
+        painter.drawLine(5, 14, 11, 14)
+        painter.drawLine(16, 7, 22, 7)
+        if symbol == 'font_up':
+            painter.drawLine(19, 4, 19, 10)
+    elif symbol == 'follow':
+        painter.drawLine(3, 12, 17, 12)
+        painter.drawLine(12, 7, 17, 12)
+        painter.drawLine(12, 17, 17, 12)
+        painter.drawLine(21, 4, 21, 20)
+    elif symbol == 'tooltip':
+        painter.drawRoundedRect(QtCore.QRectF(2, 3, 15, 12), 1, 1)
+        painter.drawLine(5, 7, 13, 7)
+        painter.drawLine(5, 11, 10, 11)
+        painter.setBrush(color)
+        painter.drawPolygon(QtGui.QPolygonF([
+            QtCore.QPointF(13, 12), QtCore.QPointF(16, 22),
+            QtCore.QPointF(18, 18), QtCore.QPointF(22, 16),
+        ]))
+    elif symbol == 'fit':
+        painter.drawLine(2, 12, 22, 12)
+        painter.drawLine(12, 2, 12, 22)
+        for end, inner in ((2, 6), (22, 18)):
+            painter.drawLine(end, 12, inner, 8)
+            painter.drawLine(end, 12, inner, 16)
+            painter.drawLine(12, end, 8, inner)
+            painter.drawLine(12, end, 16, inner)
+    elif symbol == 'background':
+        painter.setBrush(color)
+        painter.drawPie(QtCore.QRectF(3, 3, 18, 18), 90 * 16, 180 * 16)
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawEllipse(QtCore.QRectF(3, 3, 18, 18))
+    elif symbol == 'legends':
+        painter.drawRoundedRect(QtCore.QRectF(2, 3, 20, 18), 1, 1)
+        for y in (7, 12, 17):
+            painter.drawLine(5, y, 9, y)
+            painter.drawLine(13, y, 19, y)
+
+
 class _AxisLockedViewBox(qtg.ViewBox):
     """ViewBox with modifier-key-constrained scroll zoom.
     Ctrl+scroll  -> x-axis only
@@ -258,40 +329,22 @@ class OnlinePlotter:
         controls_layout.setContentsMargins(6, 6, 6, 0)
         controls_layout.setSpacing(6)
 
-        font_up_button = QtWidgets.QPushButton("🗚")
-        font_down_button = QtWidgets.QPushButton("🗛")
-        font_up_button.setFixedSize(30, 30)
-        font_down_button.setFixedSize(30, 30)
-        font_up_button.setToolTip("Increase font size")
-        font_down_button.setToolTip("Decrease font size")
+        font_up_button = plotter_button('font_up', "Increase font size")
+        font_down_button = plotter_button('font_down', "Decrease font size")
         controls_layout.addWidget(font_up_button)
         controls_layout.addWidget(font_down_button)
-        follow_button = QtWidgets.QPushButton("Follow")
-        follow_button.setCheckable(True)
+        follow_button = plotter_button('follow', "Follow latest data", checkable=True)
         follow_button.setChecked(True)
-        follow_button.setFixedSize(80, 30)
-        follow_button.setToolTip("Auto-follow the latest data in the plot (data plotter only)")
         controls_layout.addWidget(follow_button)
-        tooltip_button = QtWidgets.QPushButton("Tooltip")
-        tooltip_button.setCheckable(True)
-        tooltip_button.setChecked(False)
-        tooltip_button.setFixedSize(70, 30)
-        tooltip_button.setToolTip("Show tooltip with values at the cursor position (data plotter only)")
+        tooltip_button = plotter_button('tooltip', "Show cursor values", checkable=True)
         controls_layout.addWidget(tooltip_button)
 
-        fit_all_button = QtWidgets.QPushButton("Fit All")
-        fit_all_button.setFixedSize(70, 30)
-        fit_all_button.setToolTip("Zoom to fit the entire data history (data plotter only)")
+        fit_all_button = plotter_button('fit', "Fit all data")
         controls_layout.addWidget(fit_all_button)
         
-        save_png_button = QtWidgets.QPushButton("Save Image")
-        save_png_button.setFixedSize(80, 30)
-        save_png_button.setToolTip("Save the current plot as a PNG image")
+        save_png_button = plotter_button('save', "Save displayed plots as PNG")
         controls_layout.addWidget(save_png_button)
-        background_button = QtWidgets.QPushButton("White background")
-        background_button.setCheckable(True)
-        background_button.setFixedHeight(30)
-        background_button.setToolTip("Switch all data plots between white and black backgrounds")
+        background_button = plotter_button('background', "Toggle white background", checkable=True)
         controls_layout.addWidget(background_button)
         tab_widget.background_button = background_button
         tab_widget.light_background = None

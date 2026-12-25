@@ -377,7 +377,12 @@ model.add_plotter([model.storage.charge], [model.storage.flow_in],
                   show_grid=False, show_y2grid=True)
 ```
 
-The toolbar's **White background** button switches all data plots between
+The top toolbar uses compact icons with short descriptions on hover.
+From left to right, these increase/decrease font size, follow the latest data,
+show cursor values, fit all data, save a PNG, and switch the background.
+Tiled mode adds the legend visibility icon. Active toggles stay highlighted.
+
+The toolbar's half-filled circle icon (**Toggle white background**) switches all data plots between
 white backgrounds with black axes, labels, and icons, and black backgrounds
 with white foregrounds. Line colors stay unchanged. The choice applies to
 hidden tabs, the tiled status footer, and subsequently created plots.

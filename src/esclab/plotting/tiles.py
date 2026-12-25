@@ -7,6 +7,7 @@ from warnings import warn
 import pyqtgraph as qtg
 
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets, isQObjectAlive
+from esclab.plotting.online_plotter import plotter_button
 
 
 def tile_spec(tabs, shape):
@@ -127,10 +128,7 @@ class PlotTiles(QtWidgets.QWidget):
                     grid.addWidget(p.win, row, col)
                     p.win.show()
 
-        self.legends = QtWidgets.QPushButton("Legends")
-        self.legends.setFixedSize(80, 30)
-        self.legends.setToolTip("Show or hide legends on every tile")
-        self.legends.setCheckable(True)
+        self.legends = plotter_button('legends', "Show legends on all tiles", checkable=True)
         self.legends.setChecked(show_legends)
         self._connect(self.legends.toggled, self.set_legends)
         self.set_legends(show_legends)
