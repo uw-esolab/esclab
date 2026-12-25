@@ -359,6 +359,7 @@ class NetworkTopologyView:
         vlayout.addWidget(toolbar)
         vlayout.addWidget(self.view)
         container.setLayout(vlayout)
+        container.network_view = self.view
         OnlinePlotter.tab_widget.addTab(container, tab_title)
         OnlinePlotter.register_font_target(self)
         self.view.transform_changed_callback = self._on_view_transform_changed

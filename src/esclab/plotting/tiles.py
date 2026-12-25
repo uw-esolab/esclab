@@ -1,0 +1,310 @@
+"""Static arrangements of time-series plots in the shared plotter window."""
+
+from html import escape
+from math import ceil, sqrt
+from warnings import warn
+
+from pyqtgraph.Qt import QtCore, QtWidgets, isQObjectAlive
+
+
+def tile_spec(tabs, shape):
+    """Normalize a flat or rectangular script declaration before opening the grid."""
+    if tabs is not None and not isinstance(tabs, (tuple, list)):
+        raise TypeError("tabs must be a list of titles or rows")
+    names = list(tabs or ())
+    if shape is not None:
+        if (not isinstance(shape, (tuple, list)) or len(shape) != 2
+                or not all(type(n) is int and n > 0 for n in shape)):
+            raise ValueError("shape must contain two positive integers (rows, columns)")
+        shape = tuple(shape)
+    if any(isinstance(row, (list, tuple)) for row in names):
+        if not all(isinstance(row, (list, tuple)) and row and len(row) == len(names[0])
+                   for row in names):
+            raise ValueError("Tile rows must be nonempty and rectangular")
+        inferred = (len(names), len(names[0]))
+        if shape is not None and shape != inferred:
+            raise ValueError("shape must match the supplied rows")
+        shape = inferred
+        names = [name for row in names for name in row]
+    if any(name is not None and not isinstance(name, str) for name in names):
+        raise TypeError("Tile entries must be tab titles or None")
+    if names.count(None) > 1:
+        raise ValueError("Only one selectable tile (None) is allowed")
+    return names, shape
+
+
+def resolve_tiles(titles, names, shape):
+    """Return rows, columns and a mapping from row-major cells to plot indices."""
+    remaining = list(range(len(titles)))
+    named = []
+    for name in names:
+        if name is None:
+            continue
+        index = next((i for i in remaining if titles[i] == name), None)
+        if index is None:
+            warn(f"Ignoring tile {name!r}: no unused data plot with that title. "
+                 "Network tabs always open full-window.", stacklevel=2)
+            continue
+        remaining.remove(index)
+        named.append(index)
+
+    if not names:
+        named, remaining = remaining, []
+    if shape is None:
+        count = max(1, len(named) + bool(remaining), len(names) if None in names else 0)
+        cols = ceil(sqrt(count))
+        shape = (ceil(count / cols), cols)
+    rows, cols = shape
+    capacity = rows * cols
+    slot = names.index(None) if None in names else capacity - 1
+    overflow = len(named) + bool(remaining) > capacity or slot >= capacity
+    if names and overflow:
+        warn("Plot tile specification exceeds available space. Overflow tabs "
+             "will share the selectable tile.", stacklevel=2)
+    slot = min(slot, capacity - 1)
+    shared = bool(remaining) or overflow or None in names
+    fixed = capacity - int(shared)
+    cells = {}
+    for i, index in enumerate(named[:fixed]):
+        cells[i + int(shared and i >= slot)] = [index]
+    choices = named[fixed:] + remaining
+    if choices:
+        cells[slot] = choices
+    return rows, cols, cells
+
+
+class PlotTiles(QtWidgets.QWidget):
+    """One grid of fixed plots and at most one stack of interchangeable plots."""
+
+    def __init__(self, tabs, plots, spec, show_legends):
+        super().__init__()
+        self._disposed = False
+        self._connections = []
+        self.tabs = tabs
+        self.plots = list(plots)
+        self.leader = next((p for p in plots if p.show_live), plots[0])
+        self.syncing = False
+        self.pages = {}
+        self.choices = {}
+        self.stack = None
+        self.columns = {}
+        rows, cols, cells = resolve_tiles([p.tab_label for p in plots], *spec)
+        grid = QtWidgets.QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(2)
+        for row in range(rows):
+            grid.setRowStretch(row, 1)
+        for col in range(cols):
+            grid.setColumnStretch(col, 1)
+
+        # Keep one selector per plot. Empty pages retain the selector positions
+        # while the live graphics widgets belong to the grid, even when hidden.
+        for p in plots:
+            index = tabs.indexOf(p.win)
+            tabs.removeTab(index)
+            page = QtWidgets.QWidget()
+            page.plot_tiles = self
+            tabs.insertTab(index, page, p.tab_label)
+            self.pages[page] = p
+            p.tiles = self
+
+        for cell, indices in cells.items():
+            row, col = divmod(cell, cols)
+            bottom = not any(other > cell and other % cols == col for other in cells)
+            if len(indices) > 1:
+                self.stack = QtWidgets.QStackedWidget()
+                grid.addWidget(self.stack, row, col)
+            for index in indices:
+                p = plots[index]
+                self.columns.setdefault(col, []).append(p)
+                self._configure_plot(p, bottom)
+                if len(indices) > 1:
+                    self.choices[p] = self.stack.addWidget(p.win)
+                else:
+                    grid.addWidget(p.win, row, col)
+                    p.win.show()
+
+        self.legends = QtWidgets.QPushButton("Legends")
+        self.legends.setFixedSize(80, 30)
+        self.legends.setToolTip("Show or hide legends on every tile")
+        self.legends.setCheckable(True)
+        self.legends.setChecked(show_legends)
+        self._connect(self.legends.toggled, self.set_legends)
+        self.set_legends(show_legends)
+        tabs.controls.insertWidget(tabs.controls.count() - 1, self.legends)
+        tabs.parentWidget().layout().addWidget(self)
+        initial = next(iter(self.choices), plots[0])
+        tabs.setCurrentWidget(self.page_for(initial))
+        self._connect(tabs.currentChanged, self.select)
+        self.select()
+        self.align_axes()
+
+    def _connect(self, signal, slot):
+        signal.connect(slot)
+        self._connections.append((signal, slot))
+
+    def dispose(self, *_):
+        """Retire this grid on the GUI thread before destroying any plot widgets.
+
+        Disconnects tile-owned signals, removes selector pages and controls,
+        and releases plot references. Plot widgets are detached and hidden.
+        Their owner must unregister and delete them separately. Repeated calls
+        are harmless, including after deferred deletion of the container.
+        """
+        if self._disposed:
+            return
+        self._disposed = True
+        connections, self._connections = self._connections, []
+        for signal, slot in connections:
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                # A sender may already be gone, or an embedder disconnected it.
+                pass
+        plots, self.plots = self.plots, []
+        pages, self.pages = self.pages, {}
+        tabs, self.tabs = self.tabs, None
+        self.columns.clear()
+        self.choices.clear()
+        self.leader = None
+        for p in plots:
+            if p.tiles is self:
+                p.tiles = None
+            if isQObjectAlive(p._tip_label):
+                p._tip_label.hide()
+            if isQObjectAlive(p.win):
+                p.win.hide()
+                p.win.setParent(None)
+        for page in pages:
+            page.plot_tiles = None
+            if isQObjectAlive(page):
+                if isQObjectAlive(tabs):
+                    index = tabs.indexOf(page)
+                    if index >= 0:
+                        tabs.removeTab(index)
+                page.deleteLater()
+        if isQObjectAlive(self.legends):
+            if isQObjectAlive(tabs):
+                tabs.controls.removeWidget(self.legends)
+            self.legends.hide()
+            self.legends.deleteLater()
+        self.legends = None
+        self.stack = None
+        if isQObjectAlive(tabs):
+            tabs.setVisible(tabs.current_tiles is None)
+            tabs.tab_selector.setVisible(tabs.count() > 0)
+        if isQObjectAlive(self):
+            self.hide()
+            parent = self.parentWidget()
+            if parent is not None and parent.layout() is not None:
+                parent.layout().removeWidget(self)
+            self.deleteLater()
+
+    def _live_plots(self, plots):
+        return [p for p in plots if isQObjectAlive(p.win)
+                and isQObjectAlive(p.ax1)
+                and all(isQObjectAlive(p.ax1.getAxis(n)) for n in ('left', 'right'))]
+
+    def page_for(self, plot):
+        return next(page for page, p in self.pages.items() if p is plot)
+
+    def select(self, *_):
+        if self._disposed:
+            return
+        self.clear_cursor()
+        selected = self.pages.get(self.tabs.currentWidget())
+        if selected in self.choices:
+            self.stack.setCurrentIndex(self.choices[selected])
+        elif selected is not None and self.choices:
+            # A fixed selector returns from the network without changing the stack.
+            current = next(p for p, i in self.choices.items() if i == self.stack.currentIndex())
+            self.tabs.setCurrentWidget(self.page_for(current))
+            return
+        tiled = selected is not None
+        self.tabs.setVisible(self.tabs.current_tiles is None)
+        self.setVisible(tiled)
+        self.legends.setVisible(tiled)
+        for page, p in self.pages.items():
+            button = self.tabs._buttons[self.tabs.indexOf(page)]
+            button.setEnabled(not tiled or p in self.choices)
+        self.tabs.tab_selector.setVisible(bool(self.choices) or self.tabs.count() > len(self.pages))
+
+    def _configure_plot(self, p, bottom):
+        p.ax1.setTitle(escape(p.tab_label), color=p.font_color)
+        # Put the controls beside the title so they don't take a separate row.
+        for name, col in (('left', 0), ('right', 2)):
+            if name in p._axis_color_buttons:
+                corner = p._axis_color_buttons[name].parentItem()
+                p.ax1.layout.removeItem(corner)
+                p.ax1.layout.addItem(corner, 0, col, alignment=QtCore.Qt.AlignCenter)
+        p.win.ci.layout.setContentsMargins(3, 1, 3, 2)
+        p.win.ci.layout.setVerticalSpacing(1)
+        p.compact_x = not bottom
+        axis = p.ax1.getAxis('bottom')
+        if not bottom:
+            axis.showLabel(False)
+            axis.setStyle(showValues=False)
+            # These two simulation-wide indicators repeat in every plot.
+            for strip in (p.ax_conv, p.ax_iter):
+                strip.setFixedHeight(0)
+                strip.hide()
+        for name in p._AXIS_GRID_ATTRIBUTES:
+            p._set_axis_grid(name, self.plots[0]._axis_grid_enabled(name))
+        p._axis_colors.update(self.plots[0]._axis_colors)
+        p._axis_colors['bottom'] = self.plots[0].font_color
+        p.apply_font_size()
+        for name in ('left', 'right'):
+            axis = p.ax1.getAxis(name)
+            self._connect(axis.geometryChanged, self.align_axes)
+            self._connect(axis.destroyed, self.dispose)
+        self._connect(p.win.destroyed, self.dispose)
+        p.ax1.vb.disableAutoRange(axis='x')
+        self._connect(p.ax1.vb.sigXRangeChanged, self.sync_x)
+        if p.y2_items is not None:
+            self._connect(p.ax2.sigRangeChangedManually, p._on_range_changed_manually)
+
+    def align_axes(self):
+        """Reserve equal margins even for plots without a secondary axis."""
+        if self._disposed:
+            return
+        for plots in self.columns.values():
+            plots = self._live_plots(plots)
+            if not plots:
+                continue
+            for name, col in (('left', 0), ('right', 2)):
+                width = max(max(72, p.ax1.getAxis(name).minimumWidth())
+                            if name in p._axis_grid_buttons else 0 for p in plots)
+                for p in plots:
+                    if p.ax1.layout.columnMinimumWidth(col) != width:
+                        p.ax1.layout.setColumnMinimumWidth(col, width)
+
+    def sync_x(self, source, bounds):
+        # ViewBox.setXLink adjusts for screen position, which would offset
+        # side-by-side tiles. Share the exact time interval instead.
+        if self._disposed or self.syncing:
+            return
+        self.syncing = True
+        try:
+            for p in self._live_plots(self.plots):
+                if p.ax1.vb is not source:
+                    p.ax1.setXRange(*bounds, padding=0)
+        finally:
+            self.syncing = False
+
+    def set_legends(self, visible):
+        for p in self._live_plots(self.plots):
+            p.legend_y1.setVisible(visible)
+            if p.legend_y2 is not None:
+                p.legend_y2.setVisible(visible)
+
+    def clear_cursor(self):
+        for p in self._live_plots(self.plots):
+            p._hide_tooltip()
+
+    def show_cursor(self, source, t):
+        for p in self._live_plots(self.plots):
+            if p is not source:
+                p._tip_label.hide()
+            if p.win.isVisible():
+                p._tooltip_vline.setPos(t)
+                p._tooltip_vline.show()

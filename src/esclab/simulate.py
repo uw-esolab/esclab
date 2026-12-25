@@ -12,6 +12,7 @@ import sys
 import os
                     
 from esclab.plotting import OnlinePlotter, NetworkTopologyView
+from esclab.plotting.tiles import PlotTiles, tile_spec
 
 _NOT_SET = object()
 _FLOAT_SCALAR_TYPES = (float, np.float64)
@@ -851,6 +852,8 @@ class Model:
         self.time = 0                         # Current simulation time (sec)
         # placeholder for plotters
         self._plotters = []
+        self._tile_options = None
+        self._plot_tiles = None
         # Internal bookkeeping for components 
         self._components = []
         self._unit_profile = {}  # Instance identities -> component and fixed-size counters.
@@ -936,8 +939,7 @@ class Model:
                 plotter = method.__self__
                 title = plotter._tab_title or plotter.y1label or 'Plot'
                 if hasattr(plotter, 'win'):
-                    index = OnlinePlotter.tab_widget.indexOf(plotter.win)
-                    title = OnlinePlotter.tab_widget.tabText(index) or title
+                    title = plotter.tab_label
                 name, type_name = 'plotter', title
             else:
                 name, type_name = 'GUI event processing', 'OnlinePlotter'
@@ -999,6 +1001,45 @@ class Model:
         resolved.update({key: value for key, value in explicit_args.items()
                          if value is not _NOT_SET})
         return resolved
+
+    def set_plotter_tiles(self, tabs=None, shape=None, *, show_legends=True):
+        """Arrange data tabs in a static grid when the simulation starts.
+
+        Call before the first step, before or after adding plotters. With no
+        tabs, use registration order. A flat list pins titles in row-major
+        order. A rectangular list of rows also sets the shape. Unlisted
+        plots share the final cell, or the cell marked None. Overflow plots
+        also share that cell. Without a shape, use a near-square grid.
+
+        All plots must use the same time_units. The first live plot controls
+        the follow window. Network diagrams remain separate full-window tabs.
+        """
+        if self.plotters_initialized or self._plot_tiles is not None:
+            raise RuntimeError("Configure plot tiles before the first step")
+        self._tile_options = (tile_spec(tabs, shape), bool(show_legends))
+
+    def dispose_plotter_tiles(self):
+        """Retire tile UI before an embedder unregisters and deletes plot widgets.
+
+        Call on the Qt GUI thread after stopping simulation updates. The shared
+        window stays open. This does not delete plots or unregister plotters.
+        """
+        if self._plot_tiles is not None:
+            self._plot_tiles.dispose()
+            self._plot_tiles = None
+        self._tile_options = None
+
+    def _setup_plot_tiles(self, *, final=False):
+        if self._tile_options is None or self._plot_tiles is not None or not self._plotters:
+            return
+        if len({p.time_units for p in self._plotters}) != 1:
+            raise ValueError("Tiled plotters must use the same time_units")
+        if not final and not any(p.show_live for p in self._plotters):
+            return
+        for plotter in self._plotters:
+            if not hasattr(plotter, 'win'):
+                plotter._build_widgets()
+        self._plot_tiles = PlotTiles(OnlinePlotter.tab_widget, self._plotters, *self._tile_options)
 
     def add_plotter_simstats(self, tab_title=_NOT_SET,
                             nmax_points=_NOT_SET,
@@ -1129,6 +1170,8 @@ class Model:
 
     def _add_plotter(self, y1, y2, options):
         """Normalize inputs and construct a plotter with resolved options."""
+        if self._tile_options is not None and (self.plotters_initialized or self._plot_tiles is not None):
+            raise RuntimeError("Add tiled plotters before the first step")
         if not isinstance(y1, type([])):
             y1t = [y1]
         else:
@@ -1254,6 +1297,7 @@ class Model:
         """
         Call to keep the plotter window open after simulation is complete.
         """
+        self._setup_plot_tiles(final=True)
         # Finalize deferred (show_live=False) plotters first — this creates the Qt app
         # and window if they don't exist yet.
         for plotter in self._plotters:
@@ -2070,6 +2114,7 @@ class Model:
 
         # Pre-allocate plotter arrays on the first step, after all plotters have been added
         if not self.plotters_initialized:
+            self._setup_plot_tiles()
             for plotter in self._plotters:
                 plotter.preallocate(timestep=timestep)
             self.plotters_initialized = True

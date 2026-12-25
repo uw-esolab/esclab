@@ -40,6 +40,8 @@ class _PlotterGestureEventFilter(QtCore.QObject):
         self.plotter = plotter
 
     def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Leave and self.plotter.tiles is not None:
+            self.plotter.tiles.clear_cursor()
         if (event.type() != QtCore.QEvent.NativeGesture
                 or event.gestureType() != QtCore.Qt.ZoomNativeGesture):
             return super().eventFilter(obj, event)
@@ -251,6 +253,7 @@ class OnlinePlotter:
 
         controls_widget = QtWidgets.QWidget()
         controls_layout = QtWidgets.QHBoxLayout(controls_widget)
+        tab_widget.controls = controls_layout
         controls_layout.setContentsMargins(6, 6, 6, 0)
         controls_layout.setSpacing(6)
 
@@ -357,7 +360,7 @@ class OnlinePlotter:
             current = 0
 
         step = 1 if forward else -1
-        cls.tab_widget.setCurrentIndex((current + step) % count)
+        cls.tab_widget.setCurrentIndex(cls.tab_widget.next_enabled(current, step))
 
     @classmethod
     def save_current_tab_png(cls, dpi=300):
@@ -462,19 +465,21 @@ class OnlinePlotter:
     def _current_tab_widget(cls):
         if cls.tab_widget is None:
             return None
-        return cls.tab_widget.currentWidget()
+        return cls.tab_widget.current_tiles or cls.tab_widget.currentWidget()
 
     @classmethod
     def _current_network_view(cls):
         widget = cls._current_tab_widget()
-        if isinstance(widget, QtWidgets.QGraphicsView):
-            return widget
-        return None
+        return getattr(widget, 'network_view', None)
 
     @classmethod
     def fit_current_tab_to_data(cls):
         widget = cls._current_tab_widget()
         if widget is None:
+            return
+        if widget is cls.tab_widget.current_tiles:
+            for plotter in widget.plots:
+                plotter._fit_to_full_data()
             return
         for plotter in cls.instances:
             if plotter.win is widget:
@@ -544,6 +549,9 @@ class OnlinePlotter:
         self.time_units = time_units
         self._seconds_per_time_unit = self._SECONDS_PER_TIME_UNIT[time_units]
         self.show_live = show_live
+        self.tiles = None
+        self.compact_x = False
+        self._display_ready = show_live
         self.current_step = -1
         self._fill_idx = 0
         self._auto_follow = True
@@ -732,6 +740,7 @@ class OnlinePlotter:
             self.win.setBackground(self.bg_color)
         OnlinePlotter.n_plotters += 1
         tab_label = self._tab_title if self._tab_title not in [None, ""] else self.y1label if self.y1label not in [None, ""] else f"Plot {OnlinePlotter.n_plotters}"
+        self.tab_label = tab_label
         OnlinePlotter.tab_widget.addTab(self.win, tab_label)
 
         self.ax1 = self.win.addPlot(viewBox=_AxisLockedViewBox())
@@ -832,6 +841,7 @@ class OnlinePlotter:
         """Build deferred widgets once and refresh the retained buffered data."""
         if not hasattr(self, 'win'):
             self._build_widgets()
+        self._display_ready = True
         self.__refresh_plot()
 
     def _add_axis_controls(self):
@@ -939,8 +949,16 @@ class OnlinePlotter:
     def _axis_grid_enabled(self, name):
         return getattr(self, self._AXIS_GRID_ATTRIBUTES[name])
 
+    @property
+    def _linked_plots(self):
+        return self.tiles.plots if self.tiles is not None else (self,)
+
     def _toggle_axis_grid(self, name):
         enabled = not self._axis_grid_enabled(name)
+        for p in self._linked_plots:
+            p._set_axis_grid(name, enabled)
+
+    def _set_axis_grid(self, name, enabled):
         setattr(self, self._AXIS_GRID_ATTRIBUTES[name], enabled)
         self.ax1.getAxis(name).setGrid(0.3 if enabled else False)
         self._update_axis_grid_buttons()
@@ -970,8 +988,9 @@ class OnlinePlotter:
             self._axis_colors[name], OnlinePlotter.main_window,
             f'Choose {"y1" if name == "left" else "y2"} axis color')
         if color.isValid():
-            self._axis_colors[name] = QtGui.QColor(color)
-            self.apply_font_size()
+            for p in self._linked_plots:
+                p._axis_colors[name] = QtGui.QColor(color)
+                p.apply_font_size()
 
     def _update_axis_color_buttons(self):
         for name, button in self._axis_color_buttons.items():
@@ -1014,7 +1033,7 @@ class OnlinePlotter:
         size = self.plot_font_size
         tick_font = QtGui.QFont()
         tick_font.setPointSizeF(size)
-        label_color = self.font_color.name(QtGui.QColor.HexArgb)
+        label_color = self._axis_colors.get('bottom', self.font_color).name(QtGui.QColor.HexArgb)
         label_style = {"font-size": f"{size}pt"}
 
         for name in ('left', 'bottom', 'right', 'top'):
@@ -1032,6 +1051,8 @@ class OnlinePlotter:
                           color=self._axis_colors['left'].name(QtGui.QColor.HexArgb),
                           **label_style)
         self.ax1.setLabel("bottom", f"Time ({self.time_units})", color=label_color, **label_style)
+        if self.compact_x:
+            bottom_axis.showLabel(False)
 
         if self.legend_y1 is not None:
             label_font = self.legend_y1.font()
@@ -1122,9 +1143,7 @@ class OnlinePlotter:
 
     def _refresh_after_restore(self):
         if hasattr(self, 'win'):
-            self._tooltip_last_idx = -1
-            self._tip_label.hide()
-            self._tooltip_vline.hide()
+            self._hide_tooltip()
             self.__refresh_plot()
 
     def log_step(self, time, conv_fraction=0.0, iter_fraction=0.0, timestep=None, *, iteration_count=None):
@@ -1171,7 +1190,7 @@ class OnlinePlotter:
 
     def __refresh_plot(self):
         n = self._fill_idx
-        if self._auto_follow and n:
+        if self._auto_follow and n and (self.tiles is None or self.tiles.leader is self):
             x_view = self.x_data[:n]
             x_start = x_view[max(0, n - self.nmax_points)]
             x_end = x_view[n - 1]
@@ -1185,6 +1204,8 @@ class OnlinePlotter:
         Needed both after new steps are logged and after a manual pan/zoom, since the
         latter doesn't add new data but does change which slice of the buffers is visible.
         """
+        if not self._display_ready:
+            return
         n = self._fill_idx
         x_view = self.x_data[:n]
 
@@ -1208,6 +1229,8 @@ class OnlinePlotter:
                     index = i if axis == 0 else len(self.y1_items) + i
                     self._render_array(index, axis, line, items[i], x_render, values)
 
+        if self.compact_x:
+            return
         if self._conv_bar_item is not None:
             self.ax_conv.removeItem(self._conv_bar_item)
             self._conv_bar_item = None
@@ -1327,22 +1350,26 @@ class OnlinePlotter:
         axis optionally restricts fitting to bottom (X), left (Y1), or right (Y2).
         """
         n = self._fill_idx
-        if n == 0:
+        if n == 0 or not self._display_ready:
             return
 
-        self._auto_follow = False
-        if OnlinePlotter.follow_button is not None:
-            OnlinePlotter.follow_button.setChecked(False)
+        if self.tiles is None or axis in (None, 'bottom'):
+            self._stop_follow()
 
-        if axis is not None:
+        if axis == 'bottom' or (axis is not None and self.tiles is None):
             # Loading a wider X slice must not autorange the other axes.
-            self.ax1.vb.disableAutoRange()
-            if self.y2_items is not None:
-                self.ax2.disableAutoRange()
+            for p in self._linked_plots:
+                p.ax1.vb.disableAutoRange()
+                if p.y2_items is not None:
+                    p.ax2.disableAutoRange()
 
         x_view = self.x_data[:n]
         if axis in (None, 'bottom'):
             self.ax1.setXRange(x_view[0], x_view[n - 1], padding=0.02)
+            if self.tiles and axis == 'bottom':
+                for p in self.tiles.plots:
+                    if p is not self:
+                        p._render_visible_window()
 
         for name, offset, buffers, target, limits in (
             ('left', 0, self.y1_data, self.ax1, self._y1lim),
@@ -1400,30 +1427,30 @@ class OnlinePlotter:
         self._tip_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         self._tip_label.hide()
 
+    def _hide_tooltip(self):
+        self._tip_label.hide()
+        self._tooltip_vline.hide()
+        self._tooltip_last_idx = -1
+
     def _on_strip_mouse_move(self, args):
         scene_pos = args[0]
 
-        if self.x_data is None or self._fill_idx == 0:
-            self._tip_label.hide()
-            self._tooltip_vline.hide()
-            self._tooltip_last_idx = -1
+        if self.tiles and not self.win.isVisible():
+            return
+        if not self._display_ready or self.x_data is None or self._fill_idx == 0:
+            self._hide_tooltip()
             return
 
-        in_conv = self.ax_conv.vb.sceneBoundingRect().contains(scene_pos)
-        in_iter = self.ax_iter.vb.sceneBoundingRect().contains(scene_pos)
+        in_conv = not self.compact_x and self.ax_conv.vb.sceneBoundingRect().contains(scene_pos)
+        in_iter = not self.compact_x and self.ax_iter.vb.sceneBoundingRect().contains(scene_pos)
         in_plot = self.ax1.vb.sceneBoundingRect().contains(scene_pos)
         in_y2 = self.y2_items is not None and hasattr(self, "ax2") and self.ax2.sceneBoundingRect().contains(scene_pos)
 
-        if not in_conv and not in_iter and not in_plot and not in_y2:
-            self._tip_label.hide()
-            self._tooltip_vline.hide()
-            self._tooltip_last_idx = -1
-            return
-
-        if (in_plot or in_y2) and not in_conv and not in_iter and not self._plot_tooltip_enabled:
-            self._tip_label.hide()
-            self._tooltip_vline.hide()
-            self._tooltip_last_idx = -1
+        if not (in_conv or in_iter or ((in_plot or in_y2) and self._plot_tooltip_enabled)):
+            if self.tiles:
+                self.tiles.clear_cursor()
+            else:
+                self._hide_tooltip()
             return
 
         vb = self.ax_conv.vb if in_conv else (self.ax_iter.vb if in_iter else self.ax1.vb)
@@ -1438,7 +1465,9 @@ class OnlinePlotter:
             idx -= 1
 
         t = x_slice[idx]
-        if self._plot_tooltip_enabled:
+        if self._plot_tooltip_enabled and self.tiles:
+            self.tiles.show_cursor(self, t)
+        elif self._plot_tooltip_enabled:
             self._tooltip_vline.setPos(t)
             self._tooltip_vline.show()
         else:
@@ -1486,11 +1515,18 @@ class OnlinePlotter:
         self._tip_label.adjustSize()
         self._tip_label.show()
 
-    def _on_range_changed_manually(self, viewRange):
-        self._auto_follow = False
+    def _stop_follow(self):
+        for p in self._linked_plots:
+            p._auto_follow = False
         if OnlinePlotter.follow_button is not None:
             OnlinePlotter.follow_button.setChecked(False)
-        self._render_visible_window()
+
+    def _on_range_changed_manually(self, mask):
+        if self.tiles and not mask[0]:
+            return
+        self._stop_follow()
+        for p in self._linked_plots:
+            p._render_visible_window()
 
     def _enable_y_autorange(self):
         """Manual pan/zoom disables autorange per-axis; re-enable Y so Follow tracks
@@ -1515,9 +1551,7 @@ class OnlinePlotter:
         for plotter in cls.instances:
             plotter._plot_tooltip_enabled = value
             if not value:
-                plotter._tip_label.hide()
-                plotter._tooltip_vline.hide()
-                plotter._tooltip_last_idx = -1
+                plotter._hide_tooltip()
         if cls.tooltip_button is not None:
             cls.tooltip_button.setChecked(value)
 
@@ -1620,6 +1654,10 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
         self._button_group = QtWidgets.QButtonGroup(self)
         self.currentChanged.connect(self._sync_selection)
 
+    @property
+    def current_tiles(self):
+        return getattr(self.currentWidget(), 'plot_tiles', None)
+
     def tabInserted(self, index):
         super().tabInserted(index)
         button = QtWidgets.QPushButton(self.tabText(index), self.tab_selector)
@@ -1638,6 +1676,9 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
         button.show()
         self.tab_selector.updateGeometry()
         self._sync_selection()
+
+        if self.current_tiles is not None:
+            self.tab_selector.show()
 
     def tabRemoved(self, index):
         super().tabRemoved(index)
@@ -1664,6 +1705,13 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
         for index, button in enumerate(self._buttons):
             button.setChecked(index == self.currentIndex())
 
+    def next_enabled(self, index, step):
+        for offset in range(1, self.count() + 1):
+            candidate = (index + offset * step) % self.count()
+            if self._buttons[candidate].isEnabled():
+                return candidate
+        return index
+
     def eventFilter(self, obj, event):
         if (event.type() == QtCore.QEvent.KeyPress and obj in self._buttons
                 and not event.modifiers() & (QtCore.Qt.ControlModifier
@@ -1674,11 +1722,11 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
             if key in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right,
                        QtCore.Qt.Key_Home, QtCore.Qt.Key_End):
                 if key == QtCore.Qt.Key_Home:
-                    index = 0
+                    index = self.next_enabled(-1, 1)
                 elif key == QtCore.Qt.Key_End:
-                    index = self.count() - 1
+                    index = self.next_enabled(0, -1)
                 else:
-                    index = (index + (1 if key == QtCore.Qt.Key_Right else -1)) % self.count()
+                    index = self.next_enabled(index, 1 if key == QtCore.Qt.Key_Right else -1)
                 self.setCurrentIndex(index)
                 self._buttons[index].setFocus()
                 return True

@@ -1,0 +1,317 @@
+"""Static layout resolution and offscreen interaction with live plot widgets."""
+
+import numpy as np
+import pytest
+from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
+
+from esclab.plotting import OnlinePlotter
+from esclab.plotting.tiles import resolve_tiles, tile_spec
+from tests.test_checkpoint_restore import make_stateful_model, run_steps
+
+
+def test_grid_inference_and_registration_order():
+    titles = list("ABCDE")
+    assert resolve_tiles(titles, *tile_spec(None, None)) == (
+        2, 3, {i: [i] for i in range(5)})
+    assert resolve_tiles(titles, *tile_spec(None, (1, 2))) == (
+        1, 2, {0: [0], 1: [1, 2, 3, 4]})
+    assert resolve_tiles(titles, *tile_spec([["D", None], ["B", "E"]], None)) == (
+        2, 2, {0: [3], 1: [0, 2], 2: [1], 3: [4]})
+    assert resolve_tiles(titles, *tile_spec(["C", "B"], None)) == (
+        2, 2, {0: [2], 1: [1], 3: [0, 3, 4]})
+
+
+@pytest.mark.parametrize("names", [list("DCBA"), list("DCBAE")])
+def test_spillover_keeps_every_plot_accessible(names):
+    with pytest.warns(UserWarning, match="Overflow"):
+        assert resolve_tiles(list("ABCDEF"), names, (2, 2)) == (
+            2, 2, {0: [3], 1: [2], 2: [1], 3: [0, 4, 5]})
+    with pytest.warns(UserWarning, match="Overflow"):
+        assert resolve_tiles(list("ABCDEF"), [None] + names, (1, 2)) == (
+            1, 2, {0: [2, 1, 0, 4, 5], 1: [3]})
+
+
+@pytest.mark.parametrize("names,shape", [
+    (None, (0, 2)), (None, (2,)), ([["A"], ["B", "C"]], None),
+    ([None, None], None), ([["A"]], (1, 2)),
+])
+def test_invalid_configuration(names, shape):
+    with pytest.raises(ValueError):
+        tile_spec(names, shape)
+
+
+@pytest.fixture
+def model(monkeypatch):
+    # The application persists across tests, but each grid owns a fresh window.
+    for key in ("main_window", "tab_widget", "follow_button", "tooltip_button"):
+        monkeypatch.setattr(OnlinePlotter, key, None)
+    for key in ("instances", "font_targets", "tab_shortcuts"):
+        monkeypatch.setattr(OnlinePlotter, key, [])
+    monkeypatch.setattr(OnlinePlotter, "n_plotters", 0)
+    m = make_stateful_model()
+    yield m
+    for plot in OnlinePlotter.instances:
+        plot._tip_label.close()
+    if OnlinePlotter.main_window:
+        OnlinePlotter.main_window.close()
+        OnlinePlotter.main_window.deleteLater()
+        OnlinePlotter.app.processEvents()
+
+
+def settle():
+    for _ in range(5):
+        OnlinePlotter.app.processEvents()
+
+
+def flush_deletions():
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    settle()
+
+
+def test_partial_destruction_retires_grid(model):
+    model.add_plotter(1., tab_title="A")
+    model.add_plotter(2., 3., tab_title="B")
+    model.set_plotter_tiles()
+    model.step()
+    settle()
+    grid = model._plot_tiles
+    a, b = model._plotters
+    # Deliberately violate the documented disposal order to exercise fallback.
+    a.ax1.getAxis("left").deleteLater()
+    flush_deletions()
+    grid.align_axes()
+    b.ax1.getAxis("left").geometryChanged.emit()
+    assert grid._disposed
+    assert not grid._connections
+    assert not grid.plots and not grid.columns and not grid.pages
+    assert a.tiles is None and b.tiles is None
+    grid.dispose()
+    for p in model._plotters:
+        OnlinePlotter.instances.remove(p)
+        p.win.deleteLater()
+    flush_deletions()
+
+
+def test_repeated_replacement_keeps_shared_window(model):
+    from pyqtgraph.Qt import isQObjectAlive
+
+    for generation in range(4):
+        current = model if generation == 0 else make_stateful_model()
+        current.add_plotter(1., tab_title="A")
+        current.add_plotter(2., 3., tab_title="B")
+        current.set_plotter_tiles(shape=(1, 1))
+        current.step()
+        settle()
+        window = OnlinePlotter.main_window
+        tabs = OnlinePlotter.tab_widget
+        grid = current._plot_tiles
+        legend = grid.legends
+        plots = list(current._plotters)
+        current.dispose_plotter_tiles()
+        current.dispose_plotter_tiles()
+        grid.dispose()
+        assert not grid.plots and not grid.columns and not grid.choices
+        assert grid.tabs is None and grid.leader is None
+        assert tabs.count() == 0
+        assert tabs.controls.indexOf(legend) == -1
+        for p in plots:
+            # Geometry changes after disposal must have no grid callbacks.
+            p.ax1.getAxis("left").geometryChanged.emit()
+            OnlinePlotter.instances.remove(p)
+            p._tip_label.deleteLater()
+            p.win.close()
+            p.win.deleteLater()
+        current._plotters.clear()
+        flush_deletions()
+        grid.align_axes()
+        grid.select()
+        grid.dispose()
+        assert not isQObjectAlive(grid)
+        assert isQObjectAlive(window) and window.isVisible()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_window_shutdown_with_deferred_deletions(model, explicit):
+    from pyqtgraph.Qt import isQObjectAlive
+
+    model.add_plotter(1.)
+    model.add_plotter(2., 3.)
+    model.set_plotter_tiles()
+    model.step()
+    settle()
+    grid = model._plot_tiles
+    window = OnlinePlotter.main_window
+    if explicit:
+        model.dispose_plotter_tiles()
+        for p in model._plotters:
+            OnlinePlotter.instances.remove(p)
+            p._tip_label.deleteLater()
+            p.win.deleteLater()
+    window.close()
+    window.deleteLater()
+    flush_deletions()
+    grid.dispose()
+    assert not isQObjectAlive(window)
+    if not explicit:
+        for p in model._plotters:
+            OnlinePlotter.instances.remove(p)
+            p._tip_label.deleteLater()
+            if isQObjectAlive(p.win):
+                p.win.deleteLater()
+        flush_deletions()
+    OnlinePlotter.main_window = None
+
+
+def test_shared_controls_cursor_and_rewind(model, monkeypatch, tmp_path):
+    model.set_plotter_tiles([["A"], [None]], show_legends=False)
+    model.add_plotter(1., tab_title="A", nmax_points=3)
+    model.add_plotter(2., 3., tab_title="B")
+    model.add_plotter(4., tab_title="C")
+    run_steps(model, [1.] * 4)
+    checkpoint = model.checkpoint()
+    run_steps(model, [1.] * 4)
+    settle()
+    a, b, c = model._plotters
+    grid = model._plot_tiles
+    tabs = OnlinePlotter.tab_widget
+    assert OnlinePlotter._current_tab_widget() is grid
+    assert [btn.isEnabled() for btn in tabs._buttons] == [False, True, True]
+    assert a.win.isVisible() and b.win.isVisible() and not c.win.isVisible()
+    assert not a.ax1.getAxis("bottom").style["showValues"]
+    assert b.ax1.getAxis("bottom").style["showValues"]
+    assert a.ax1.vb.sceneBoundingRect().width() == pytest.approx(b.ax1.vb.sceneBoundingRect().width())
+    assert not a.legend_y1.isVisible() and not b.legend_y2.isVisible()
+    a.y1_lines[0].hide()
+    grid.legends.click()
+    assert a.legend_y1.isVisible() and b.legend_y2.isVisible()
+    assert not a.y1_lines[0].isVisible()
+    a.y1_lines[0].show()
+    for name in ("left", "bottom", "right"):
+        old = b._axis_grid_enabled(name)
+        b._toggle_axis_grid(name)
+        assert all(p._axis_grid_enabled(name) != old for p in model._plotters)
+    color = QtGui.QColor("#f87e48")
+    monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", lambda *args: color)
+    a._choose_axis_color("left")
+    assert all(p._axis_colors["left"] == color for p in model._plotters)
+    assert not a.ax1.getAxis("bottom").label.isVisible()
+
+    assert np.ptp(a.ax1.viewRange()[0]) < 3
+    b.ax1.setYRange(10, 20, padding=0)
+    b._on_range_changed_manually([False, True])
+    assert a._auto_follow and b._auto_follow
+    assert a.ax1.viewRange()[1] != b.ax1.viewRange()[1]
+    b.ax1.setXRange(1, 3, padding=0)
+    b.ax1.vb.sigRangeChangedManually.emit([True, False])
+    for p in model._plotters:
+        assert not p._auto_follow
+        np.testing.assert_allclose(p.ax1.viewRange()[0], [1, 3])
+        assert 2 in p.y1_lines[0].getData()[0]
+    OnlinePlotter.set_plot_tooltip(True)
+    a._on_strip_mouse_move([a.ax1.vb.sceneBoundingRect().center()])
+    assert a._tooltip_vline.isVisible() and b._tooltip_vline.isVisible()
+    assert a._tooltip_vline.value() == b._tooltip_vline.value()
+    assert a._tip_label.isVisible() and not b._tip_label.isVisible()
+    OnlinePlotter.cycle_tabs()
+    assert not a._tooltip_vline.isVisible()
+    assert c.win.isVisible() and not b.win.isVisible()
+    OnlinePlotter.cycle_tabs()
+    assert b.win.isVisible()
+    OnlinePlotter.fit_current_tab_to_data()
+    assert all(np.ptp(p.ax1.viewRange()[0]) >= 7 for p in model._plotters)
+    OnlinePlotter.set_auto_follow(True)
+    model.restore(checkpoint)
+    settle()
+    for p in model._plotters:
+        np.testing.assert_allclose(p.ax1.viewRange()[0], a.ax1.viewRange()[0])
+        assert p.ax1.viewRange()[0][1] < 4
+    path = str(tmp_path / "grid.png")
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *args: (path, ""))
+    OnlinePlotter.save_current_tab_png(dpi=OnlinePlotter.main_window.logicalDpiX())
+    assert QtGui.QImage(path).size() == grid.size()
+    with pytest.raises(RuntimeError):
+        model.set_plotter_tiles()
+
+
+def test_network_uses_whole_window(model):
+    model.add_network_graph(tab_title="Diagram")
+    model.add_plotter(1., tab_title="A")
+    model.add_plotter(2., tab_title="B")
+    model.add_plotter(3., tab_title="C")
+    model.set_plotter_tiles(["Diagram", "A"], shape=(1, 2))
+    with pytest.warns(UserWarning, match="Network"):
+        model.step()
+    settle()
+    tabs = OnlinePlotter.tab_widget
+    tabs._buttons[3].click()
+    tabs._buttons[0].click()
+    settle()
+    assert OnlinePlotter._current_network_view() is model._network_views[0].view
+    assert not model._plot_tiles.isVisible()
+    tabs._buttons[1].click()
+    settle()
+    assert [p.win.isVisible() for p in model._plotters] == [True, False, True]
+    assert tabs._buttons[3].isChecked()
+
+
+def test_wheel_and_pan_across_columns(model):
+    model.add_plotter(1., tab_title="Left")
+    model.add_plotter(2., 3., tab_title="Right")
+    model.set_plotter_tiles()
+    run_steps(model, [1.] * 8)
+    settle()
+    a, b = model._plotters
+    assert a.win.x() < b.win.x()
+
+    def wheel(plot, modifier):
+        pos = plot.win.mapFromScene(plot.ax1.vb.sceneBoundingRect().center())
+        event = QtGui.QWheelEvent(
+            QtCore.QPointF(pos), QtCore.QPointF(plot.win.viewport().mapToGlobal(pos)),
+            QtCore.QPoint(), QtCore.QPoint(0, 120), QtCore.Qt.NoButton,
+            modifier, QtCore.Qt.NoScrollPhase, False)
+        QtWidgets.QApplication.sendEvent(plot.win.viewport(), event)
+        settle()
+
+    before = a.ax1.viewRange()
+    wheel(b, QtCore.Qt.ControlModifier)
+    assert np.ptp(a.ax1.viewRange()[0]) < np.ptp(before[0])
+    np.testing.assert_allclose(a.ax1.viewRange()[0], b.ax1.viewRange()[0])
+    np.testing.assert_allclose(a.ax1.viewRange()[1], before[1])
+    assert not a._auto_follow and not b._auto_follow
+    before = b.ax1.viewRange()
+    wheel(a, QtCore.Qt.ShiftModifier)
+    np.testing.assert_allclose(b.ax1.viewRange(), before)
+    a.ax1.vb.translateBy(x=1)
+    np.testing.assert_allclose(b.ax1.viewRange()[0], np.array(before[0]) + 1)
+    a._fit_to_full_data("bottom")
+    np.testing.assert_allclose(a.ax1.viewRange()[0], b.ax1.viewRange()[0])
+    np.testing.assert_allclose(b.ax1.viewRange()[1], before[1])
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_deferred_plots(model, monkeypatch, live):
+    model.add_plotter(1., show_live=live, nmax_points=2)
+    model.add_plotter(2., show_live=False)
+    model.set_plotter_tiles()
+    run_steps(model, [1.] * 5)
+    a, b = model._plotters
+    if live:
+        OnlinePlotter.fit_current_tab_to_data()
+        assert b.y1_lines[0].getData()[0] is None
+    else:
+        assert not hasattr(b, "win")
+    monkeypatch.setattr(QtWidgets.QApplication, "exec", lambda self: None)
+    model.wait_for_plots()
+    settle()
+    assert not OnlinePlotter.tab_widget.tab_selector.isVisible()
+    assert a.win.isVisible() and b.win.isVisible()
+    assert b.y1_lines[0].getData()[0][-1] == 4
+    np.testing.assert_allclose(a.ax1.viewRange()[0], b.ax1.viewRange()[0])
+
+
+def test_time_units_must_match(model):
+    model.add_plotter(1., show_live=False)
+    model.add_plotter(2., show_live=False, time_units="hr")
+    model.set_plotter_tiles()
+    with pytest.raises(ValueError, match="time_units"):
+        model.step()

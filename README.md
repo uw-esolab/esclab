@@ -9,6 +9,18 @@ A graphical plotting interface provides real-time simulation results and a netwo
 
 The software is structured to support both research and teaching activities and is used in the upper-graduate course "ME 964: Simulation and Optimal Control of Energy Systems" at the University of Wisconsin-Madison.
 
+Definitions:
+| Term               | Definition                                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Component          | Building block for a system model. Components take input and compute output values, and they connect with other components       |
+| Model              | Collection of one or more components together into a simulated system                                                            |
+| Simulation         | Time-dependent evaluation of a model                                                                                             |
+| Step               | Calculations done at a specific value in time. A simulation contains many steps |
+| Coupled equations  | Equations that are designated to be solved together using matrix inversion, outside of the normal successive-substitution method |
+| Absolute tolerance | Absolute difference between connection values on succesive iterations                                                            |
+| Relative tolerance | Difference relative to the magnitude of the last connection value                                                                                                                                 |
+| Learning rate      | Fraction of the difference between the new and old computed values to apply when iterating                                                                                                                                 |
+
 ## Installation
 
 1. Download and install a Python package manager. This program was developed using [miniconda](https://www.anaconda.com/download/success?reg=skipped), and it's recommended for environment creation and maintenance. 
@@ -365,17 +377,49 @@ model.add_plotter([model.storage.charge], [model.storage.flow_in],
                   show_grid=False, show_y2grid=True)
 ```
 
-Definitions:
-| Term               | Definition                                                                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| Component          | Building block for a system model. Components take input and compute output values, and they connect with other components       |
-| Model              | Collection of one or more components together into a simulated system                                                            |
-| Simulation         | Time-dependent evaluation of a model                                                                                             |
-| Step               | Calculations done at a specific value in time. A simulation contains many steps |
-| Coupled equations  | Equations that are designated to be solved together using matrix inversion, outside of the normal successive-substitution method |
-| Absolute tolerance | Absolute difference between connection values on succesive iterations                                                            |
-| Relative tolerance | Difference relative to the magnitude of the last connection value                                                                                                                                 |
-| Learning rate      | Fraction of the difference between the new and old computed values to apply when iterating                                                                                                                                 |
+### Tiled online plots
+
+The default view places each plot on its own tab. However, tabs can be displayed in 
+a customizable tile pattern. Call `model.set_plotter_tiles()` before the first step 
+to show data plots in a near-square grid. Omit the call to keep the usual single-tab display.
+The layout is fixed for the run. 
+
+The layout of the plots can be specified by providing a 2-level list mapping rows and columns:
+
+```python
+model.set_plotter_tiles([
+    ["Temperatures", "Pressures"],
+    ["Power", None],
+], show_legends=False)
+```
+
+Use plot tab titles to specify tile assignment. In this example the remaining data tabs
+share the lower-right tile. Click an enabled tab to switch that tile.
+Network diagrams open across the whole window and any plot tab returns to
+the grid. The selector disappears when there is nothing to switch.
+
+* `shape=(rows, columns)` sets the grid size. With no titles, plots fill it in
+  registration order. A flat list of titles fills cells from left to right.
+  A rectangular list of rows determines both dimensions.
+* One optional `None` marks the selectable cell. Otherwise unlisted plots
+  share the last cell. If the named plots leave too little room, the plotter
+  warns and places excess titles first in the selectable cell. Unused cells
+  stay blank.
+* Use the same `time_units` for all data plots. The first live plot sets the
+  Follow window, including `nmax_points` and the refresh cadence for the time
+  range. Deferred plots display their data at `wait_for_plots()`.
+* Horizontal zoom, pan, and fit apply across the grid. Each y-axis retains
+  its own range. The lowest occupied tile in each column shows time labels
+  and simulation status strips.
+* The first data plot supplies the initial grid and axis colors. Grid buttons
+  and axis color changes apply to the corresponding axes across all plots.
+  **Legends** hides or shows all legends without changing series visibility.
+  **Tooltip** shares a time cursor and shows values on the hovered plot.
+  **Save Image** exports the displayed grid or network.
+
+Run `python -m esclab.models.sample_plotter_tiles` for a working example.
+
+
 
 ## Uploading a new version to PyPi (developers only!)
 
