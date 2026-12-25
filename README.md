@@ -427,6 +427,11 @@ the grid. The selector disappears when there is nothing to switch.
   its own range. The lowest occupied tile in each column shows time labels.
   A single footer below the entire grid displays convergence and iteration
   status, using the first live plot's history.
+  The outlined strips span the displayed time axes. Both outlines and fills
+  use 50% opacity. Iteration counts use a blue-to-amber-to-red scale. Convergence
+  failures use yellow-to-orange-to-red. The strips have compact Fails and Iters
+  labels on the left, with full descriptions on hover, and thin outlines.
+  Successful steps leave the Fails strip empty, showing the background color.
 * Compact icon controls sit inside the outside corners of the grid, with y1
   at the upper left, y2 at the upper right, and x at the lower left.
   They supply shared grid toggles, axis colors, series visibility, and axis

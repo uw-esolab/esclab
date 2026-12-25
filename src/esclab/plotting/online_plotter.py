@@ -258,6 +258,8 @@ class _ToggleLegend(qtg.LegendItem):
     def addItem(self, item, name):
         super().addItem(item, name)
         sample, label = self.items[-1]
+        label.item.document().setDocumentMargin(0)
+        self.layout.setAlignment(label, QtCore.Qt.AlignVCenter)
         label.setAcceptedMouseButtons(QtCore.Qt.LeftButton)
         label.item.setAcceptedMouseButtons(QtCore.Qt.NoButton)
         label.setCursor(QtCore.Qt.PointingHandCursor)
@@ -267,6 +269,15 @@ class _ToggleLegend(qtg.LegendItem):
 
         sample.sigClicked.connect(lambda _item: self._update_label(sample, label))
         self._update_label(sample, label)
+
+    def set_label_style(self, size, color):
+        for _, label in self.items:
+            label.setText(label.text, size=f"{size}pt", color=color)
+            label.setFixedHeight(label.item.boundingRect().height())
+        # Qt retains the previous row heights when a larger font shrinks.
+        # Use the current text and swatch sizes to center each pair again.
+        self.resize(self.layout.effectiveSizeHint(QtCore.Qt.MinimumSize))
+        self.layout.activate()
 
     @staticmethod
     def _update_label(sample, label):
@@ -281,6 +292,8 @@ class _ToggleLegend(qtg.LegendItem):
 
 
 class OnlinePlotter:
+    STATUS_STRIP_HEIGHT = 16
+    STATUS_ALPHA = 128
     _AXIS_GRID_ATTRIBUTES = {
         'bottom': 'show_xgrid', 'left': 'show_y1grid', 'right': 'show_y2grid',
     }
@@ -894,8 +907,7 @@ class OnlinePlotter:
         self._add_axis_controls()
         self.win.nextRow()
         self.ax_conv = self.win.addPlot()
-        self.ax_conv.setMaximumHeight(18)
-        self.ax_conv.setMinimumHeight(18)
+        self.ax_conv.setFixedHeight(self.STATUS_STRIP_HEIGHT)
         for _axis in ("left", "bottom", "right", "top"):
             self.ax_conv.hideAxis(_axis)
         self.ax_conv.hideButtons()
@@ -906,8 +918,7 @@ class OnlinePlotter:
 
         self.win.nextRow()
         self.ax_iter = self.win.addPlot()
-        self.ax_iter.setMaximumHeight(18)
-        self.ax_iter.setMinimumHeight(18)
+        self.ax_iter.setFixedHeight(self.STATUS_STRIP_HEIGHT)
         for _axis in ("left", "bottom", "right", "top"):
             self.ax_iter.hideAxis(_axis)
         self.ax_iter.hideButtons()
@@ -915,6 +926,19 @@ class OnlinePlotter:
         self.ax_iter.setYRange(0, 1, padding=0)
         self.ax_iter.setXLink(self.ax1)
         self._iter_bar_item = None
+        self._status_labels = []
+        for strip, text, description in ((self.ax_conv, 'Fails', 'Convergence failures'),
+                                         (self.ax_iter, 'Iters', 'Iteration count')):
+            strip.vb.setBorder(qtg.mkPen(119, 119, 119, self.STATUS_ALPHA, width=1))
+            label = qtg.LabelItem(text, justify='right')
+            label.item.document().setDocumentMargin(0)
+            label.setToolTip(description)
+            # Use the unused left-axis cell for a horizontal strip label.
+            strip.layout.removeItem(strip.getAxis('left'))
+            strip.layout.addItem(label, 2, 0)
+            strip.layout.setColumnSpacing(0, 4)
+            self._status_labels.append(label)
+        self.ax1.vb.geometryChanged.connect(self._align_status_strips)
 
         if self not in OnlinePlotter.instances:
             OnlinePlotter.instances.append(self)
@@ -1221,8 +1245,7 @@ class OnlinePlotter:
             label_font.setPointSizeF(size)
             self.legend_y1.setFont(label_font)
 
-            for _, label_item in self.legend_y1.items:
-                label_item.setText(label_item.text, size=f"{size}pt", color=self.font_color)
+            self.legend_y1.set_label_style(size, self.font_color)
 
         if self.y2_items is not None:
             right_axis = self.ax1.getAxis("right")
@@ -1232,31 +1255,44 @@ class OnlinePlotter:
                                 **label_style)
 
             if self.legend_y2 is not None:
-                for _, label_item in self.legend_y2.items:
-                    label_item.setText(label_item.text, size=f"{size}pt", color=self.font_color)
+                self.legend_y2.set_label_style(size, self.font_color)
+        for label in self._status_labels:
+            label.setText(label.text, size=f"{min(size, 11)}px", color=self.font_color)
+        self._align_status_strips()
         self._update_axis_color_buttons()
+
+    def _align_status_strips(self):
+        if self.tiles is None:
+            self._set_status_margins(self.ax1.vb.geometry().left(),
+                                     self.ax1.width() - self.ax1.vb.geometry().right())
+
+    def _set_status_margins(self, left, right):
+        # Reserve enough room for both labels, even before the axes are laid out.
+        label_width = np.ceil(max(label.item.boundingRect().width() for label in self._status_labels))
+        for strip in (self.ax_conv, self.ax_iter):
+            strip.layout.setColumnFixedWidth(0, max(label_width, left - 5))
+            strip.layout.setColumnFixedWidth(2, max(0, right - 1))
+
+    @staticmethod
+    def _status_brush(f, colors):
+        """Interpolate a translucent three-color scale over a normalized fraction."""
+        position = float(np.clip(f, 0., 1.)) * 2
+        index = min(int(position), 1)
+        blend = position - index
+        start, end = (QtGui.QColor(c) for c in colors[index:index + 2])
+        rgb = [round(a + (b - a) * blend)
+               for a, b in zip(start.getRgb()[:3], end.getRgb()[:3])]
+        return QtGui.QBrush(QtGui.QColor(*rgb, OnlinePlotter.STATUS_ALPHA))
 
     @staticmethod
     def _fraction_to_brush(f):
         if f <= 0.0:
             return QtGui.QBrush(QtGui.QColor(0, 0, 0, 0))
-        if f <= 0.5:
-            t = f * 2.0
-            r, g, b = 255, int(255 - t * (255 - 165)), 0
-        else:
-            t = (f - 0.5) * 2.0
-            r, g, b = int(255 - t * (255 - 200)), int(165 * (1.0 - t)), 0
-        return QtGui.QBrush(QtGui.QColor(r, g, b, 220))
+        return OnlinePlotter._status_brush(f, ('#E5AE38', '#E87524', '#D64541'))
 
     @staticmethod
     def _iter_fraction_to_brush(f):
-        if f <= 0.0:
-            return QtGui.QBrush(QtGui.QColor(0, 0, 0, 0))
-        alpha = int(f * 220)
-        r = int(255 * (1.0 - f))
-        g = int(255 * (1.0 - f))
-        b = 220
-        return QtGui.QBrush(QtGui.QColor(r, g, b, alpha))
+        return OnlinePlotter._status_brush(f, ('#348ABD', '#E5AE38', '#D64541'))
 
     def preallocate(self, n_steps=None, timestep=1.0):
         self._fill_idx = 0

@@ -18,6 +18,21 @@ def plotters():
         plotter.win.close()
 
 
+def test_legend_rows_shrink_and_recenter_after_font_changes(plotters, monkeypatch):
+    monkeypatch.setattr(OnlinePlotter, 'font_size_pt', 10)
+    p = OnlinePlotter([1., 2., 3.], [4., 5.], None, None, 'Left', 'Right', 100, 1)
+    plotters.append(p)
+    OnlinePlotter.tab_widget.setCurrentWidget(p.win)
+    for size in (10, 22, 10):
+        OnlinePlotter.adjust_font_size(size - OnlinePlotter.font_size_pt)
+        OnlinePlotter.app.processEvents()
+        for legend in (p.legend_y1, p.legend_y2):
+            for sample, label in legend.items:
+                assert sample.sceneBoundingRect().center().y() == pytest.approx(
+                    label.item.sceneBoundingRect().center().y(), abs=1)
+                assert label.height() <= max(20, label.item.boundingRect().height()) + 1
+
+
 def click(plotter, item, x=None):
     point = item.boundingRect().center()
     if x is not None:

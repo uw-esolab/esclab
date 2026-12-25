@@ -10,6 +10,18 @@ def make_plotter(**kwargs):
                          100, 1, **kwargs)
 
 
+def test_status_colors_remain_visible_at_low_iteration_counts():
+    assert OnlinePlotter._fraction_to_brush(0).color().alpha() == 0
+    assert OnlinePlotter._iter_fraction_to_brush(0).color().name() == '#348abd'
+    for fraction in (0.001, 0.01, 0.5, 1.):
+        assert OnlinePlotter._fraction_to_brush(fraction).color().alpha() == 128
+        assert OnlinePlotter._iter_fraction_to_brush(fraction).color().alpha() == 128
+    assert OnlinePlotter._fraction_to_brush(0.5).color().name() == '#e87524'
+    assert OnlinePlotter._iter_fraction_to_brush(0.5).color().name() == '#e5ae38'
+    assert OnlinePlotter._fraction_to_brush(1).color().name() == '#d64541'
+    assert OnlinePlotter._iter_fraction_to_brush(1).color().name() == '#d64541'
+
+
 @pytest.mark.parametrize('stats', [False, True])
 def test_global_appearance_and_explicit_overrides(stats):
     model = Model()

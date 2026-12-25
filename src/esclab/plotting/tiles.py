@@ -134,18 +134,19 @@ class PlotTiles(QtWidgets.QWidget):
         self.set_legends(show_legends)
         self._build_controls()
         tabs.controls.insertWidget(tabs.controls.count() - 1, self.legends)
-        self.footer.setFixedHeight(44)
+        self.footer.setFixedHeight(2 * self.leader.STATUS_STRIP_HEIGHT + 4)
         self.footer.ci.layout.setContentsMargins(3, 0, 3, 0)
         self.footer.ci.layout.setVerticalSpacing(1)
         self.footer.viewport().installEventFilter(self)
         for row, strip in enumerate((self.leader.ax_conv, self.leader.ax_iter)):
             self.leader.win.ci.removeItem(strip)
             self.footer.ci.addItem(strip, row=row, col=0)
-            strip.setFixedHeight(18)
+            strip.setFixedHeight(self.leader.STATUS_STRIP_HEIGHT)
             strip.show()
             strip.setXLink(None)
         grid.addWidget(self.footer, rows, 0, 1, cols)
         self._connect(self.footer.scene().sigMouseMoved, self._footer_mouse_move)
+        self._connect(self.leader.ax_conv.geometryChanged, self.align_footer)
         tabs.parentWidget().layout().addWidget(self)
         initial = next(iter(self.choices), plots[0])
         tabs.setCurrentWidget(self.page_for(initial))
@@ -384,6 +385,7 @@ class PlotTiles(QtWidgets.QWidget):
         self._connect(p.win.destroyed, self.dispose)
         p.ax1.vb.disableAutoRange(axis='x')
         self._connect(p.ax1.vb.sigXRangeChanged, self.sync_x)
+        self._connect(p.ax1.vb.geometryChanged, self.align_footer)
         if p.y2_items is not None:
             self._connect(p.ax2.sigRangeChangedManually, p._on_range_changed_manually)
 
@@ -404,6 +406,23 @@ class PlotTiles(QtWidgets.QWidget):
                 for p in plots:
                     if p.ax1.layout.columnMinimumWidth(col) != width:
                         p.ax1.layout.setColumnMinimumWidth(col, width)
+
+        self.align_footer()
+
+    def align_footer(self):
+        """Span the visible data areas, including the gaps between columns."""
+        if self._disposed or not self.isVisible():
+            return
+        areas = []
+        for p in self._live_plots(self.plots):
+            if p.win.isVisible():
+                origin = p.win.viewport().mapTo(self, QtCore.QPoint()).x()
+                areas.append(p.ax1.vb.sceneBoundingRect().translated(origin, 0))
+        if areas:
+            left = min(area.left() for area in areas)
+            right = max(area.right() for area in areas)
+            row = self.leader.ax_conv.sceneBoundingRect()
+            self.leader._set_status_margins(left - row.left(), row.right() - right)
 
     def sync_x(self, source, bounds):
         # ViewBox.setXLink adjusts for screen position, which would offset

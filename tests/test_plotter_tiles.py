@@ -309,7 +309,13 @@ def test_hidden_secondary_axis_does_not_reserve_column_space(model):
     def right_margin(p):
         return p.win.viewport().width() - p.ax1.vb.sceneBoundingRect().right()
 
+    def check_footer():
+        for strip in (a.ax_conv, a.ax_iter):
+            assert grid.footer.width() - strip.vb.sceneBoundingRect().right() == pytest.approx(
+                right_margin(b), abs=1)
+
     assert d.win.isVisible() and not stats.win.isVisible()
+    check_footer()
     assert right_margin(b) == pytest.approx(right_margin(a), abs=1)
     assert right_margin(d) == pytest.approx(right_margin(c), abs=1)
     assert b.ax1.layout.columnMinimumWidth(2) == 0
@@ -317,14 +323,49 @@ def test_hidden_secondary_axis_does_not_reserve_column_space(model):
     tabs._buttons[4].click()
     settle()
     assert stats.win.isVisible()
+    check_footer()
     assert right_margin(b) > right_margin(a)
     assert b.ax1.vb.sceneBoundingRect().right() == pytest.approx(
         stats.ax1.vb.sceneBoundingRect().right(), abs=1)
     tabs._buttons[3].click()
     settle()
+    check_footer()
     assert b.ax1.layout.columnMinimumWidth(2) == 0
     assert right_margin(b) == pytest.approx(right_margin(a), abs=1)
     assert right_margin(d) == pytest.approx(right_margin(c), abs=1)
+
+
+@pytest.mark.parametrize("tiled", [False, True])
+def test_status_rows_fit_and_share_span_after_resizing(model, monkeypatch, tiled):
+    model.add_plotter(1.)
+    if tiled:
+        model.add_plotter(2., 3., y2label="Secondary")
+        model.set_plotter_tiles(shape=(1, 2))
+    model.step()
+    p = model._plotters[0]
+    for width, font_size, light in ((650, 8, False), (1100, 20, True), (750, 30, False)):
+        monkeypatch.setattr(OnlinePlotter, "font_size_pt", font_size)
+        OnlinePlotter.main_window.resize(width, 700)
+        OnlinePlotter.set_plot_background(light)
+        settle()
+        rows = (p.ax_conv, p.ax_iter)
+        boxes = [strip.vb.sceneBoundingRect() for strip in rows]
+        assert boxes[0].left() == pytest.approx(boxes[1].left())
+        assert boxes[0].right() == pytest.approx(boxes[1].right())
+        assert boxes[0].bottom() <= boxes[1].top()
+        for strip, label in zip(rows, p._status_labels):
+            assert strip.vb.border.color().alpha() == 128
+            box = strip.vb.sceneBoundingRect()
+            assert box.left() == pytest.approx(p.ax1.vb.sceneBoundingRect().left(), abs=1)
+            last = model._plotters[-1]
+            assert box.right() == pytest.approx(
+                last.win.x() + last.ax1.vb.sceneBoundingRect().right(), abs=1)
+            rect = strip.mapRectToScene(strip.rect())
+            text = label.item.sceneBoundingRect()
+            assert text.top() >= rect.top()
+            assert text.bottom() <= rect.bottom()
+            assert text.right() < strip.vb.sceneBoundingRect().left()
+            assert strip.height() == p.STATUS_STRIP_HEIGHT
 
 
 @pytest.mark.parametrize("tiled", [False, True])
@@ -384,6 +425,9 @@ def test_background_button_updates_foregrounds_without_changing_lines(model, til
         settle()
         for p, original_pens in zip(plots, pens):
             assert p.win.backgroundBrush().color().name() == background
+            assert [label.text for label in p._status_labels] == ["Fails", "Iters"]
+            for label in p._status_labels:
+                assert QtGui.QColor(label.opts["color"]).name() == foreground
             for name in ("left", "bottom", "right"):
                 assert p.ax1.getAxis(name).pen().color().name() == foreground
                 assert p.ax1.getAxis(name).textPen().color().name() == foreground
