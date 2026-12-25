@@ -327,6 +327,53 @@ def test_hidden_secondary_axis_does_not_reserve_column_space(model):
     assert right_margin(d) == pytest.approx(right_margin(c), abs=1)
 
 
+@pytest.mark.parametrize("tiled", [False, True])
+def test_background_button_updates_foregrounds_without_changing_lines(model, tiled):
+    model.add_plotter(1., 2., tab_title="A")
+    model.add_plotter(3., tab_title="B")
+    if tiled:
+        model.set_plotter_tiles()
+    model.step()
+    settle()
+    button = OnlinePlotter.tab_widget.background_button
+    plots = list(model._plotters)
+    pens = [[QtGui.QPen(line.opts["pen"]) for line in p.y1_lines + p.y2_lines]
+            for p in plots]
+    for background, foreground in (("#ffffff", "#000000"), ("#000000", "#ffffff")):
+        button.click()
+        settle()
+        for p, original_pens in zip(plots, pens):
+            assert p.win.backgroundBrush().color().name() == background
+            for name in ("left", "bottom", "right"):
+                assert p.ax1.getAxis(name).pen().color().name() == foreground
+                assert p.ax1.getAxis(name).textPen().color().name() == foreground
+            for legend in (p.legend_y1, p.legend_y2):
+                if legend is not None:
+                    for _, label in legend.items:
+                        assert label.opts["color"].name() == foreground
+            for line, pen in zip(p.y1_lines + p.y2_lines, original_pens):
+                assert line.opts["pen"] == pen
+            assert f"background-color: {background}" in p._tip_label.styleSheet()
+            assert f"color: {foreground}" in p._tip_label.styleSheet()
+        if tiled:
+            grid = model._plot_tiles
+            assert grid.footer.backgroundBrush().color().name() == background
+            assert grid.palette().color(QtGui.QPalette.Window).name() == background
+            for p in plots:
+                assert QtGui.QColor(p.ax1.titleLabel.opts["color"]).name() == foreground
+            icon = grid.fit_buttons["left"].icon().pixmap(18, 18).toImage()
+            colors = [icon.pixelColor(x, y) for x in range(18) for y in range(18)
+                      if icon.pixelColor(x, y).alpha() > 0]
+            assert colors and all(c.name() == foreground for c in colors)
+    # Plots built after a toolbar choice, including deferred plots, inherit it.
+    button.click()
+    deferred = OnlinePlotter([4.], None, None, None, "Later", "", 100, 1, show_live=False)
+    deferred.log_step(0.)
+    deferred._finalize()
+    assert deferred.win.backgroundBrush().color().name() == "#ffffff"
+    assert deferred.ax1.getAxis("left").textPen().color().name() == "#000000"
+
+
 def test_network_uses_whole_window(model):
     model.add_network_graph(tab_title="Diagram")
     model.add_plotter(1., tab_title="A")

@@ -377,6 +377,13 @@ model.add_plotter([model.storage.charge], [model.storage.flow_in],
                   show_grid=False, show_y2grid=True)
 ```
 
+The toolbar's **White background** button switches all data plots between
+white backgrounds with black axes, labels, and icons, and black backgrounds
+with white foregrounds. Line colors stay unchanged. The choice applies to
+hidden tabs, the tiled status footer, and subsequently created plots.
+Clicking it overrides configured background, font, and axis colors.
+Network diagrams retain their own appearance.
+
 ### Tiled online plots
 
 The default view places each plot on its own tab. However, tabs can be displayed in 

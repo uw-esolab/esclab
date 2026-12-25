@@ -1,4 +1,5 @@
 from importlib.resources import files
+from html import escape
 
 import numpy as np
 import pyqtgraph as qtg
@@ -287,6 +288,14 @@ class OnlinePlotter:
         save_png_button.setFixedSize(80, 30)
         save_png_button.setToolTip("Save the current plot as a PNG image")
         controls_layout.addWidget(save_png_button)
+        background_button = QtWidgets.QPushButton("White background")
+        background_button.setCheckable(True)
+        background_button.setFixedHeight(30)
+        background_button.setToolTip("Switch all data plots between white and black backgrounds")
+        controls_layout.addWidget(background_button)
+        tab_widget.background_button = background_button
+        tab_widget.light_background = None
+        background_button.clicked.connect(cls.set_plot_background)
         
         controls_layout.addStretch()
 
@@ -836,6 +845,8 @@ class OnlinePlotter:
         self.apply_font_size()
         self.ax1.vb.sigRangeChangedManually.connect(self._on_range_changed_manually)
         self._setup_strip_tooltip()
+        if OnlinePlotter.tab_widget.light_background is not None:
+            self._apply_background(OnlinePlotter.tab_widget.light_background)
 
     def _finalize(self):
         """Build deferred widgets once and refresh the retained buffered data."""
@@ -1011,6 +1022,35 @@ class OnlinePlotter:
             self.tiles.update_controls()
 
     @classmethod
+    def set_plot_background(cls, light):
+        """Set contrasting foregrounds on all data plots in the shared window."""
+        if cls.tab_widget is None:
+            return
+        cls.tab_widget.light_background = bool(light)
+        cls.tab_widget.background_button.setChecked(bool(light))
+        tiles = set()
+        for p in cls.instances:
+            p._apply_background(light)
+            if p.tiles is not None:
+                tiles.add(p.tiles)
+        for grid in tiles:
+            grid.set_background(light)
+
+    def _apply_background(self, light):
+        self.bg_color = QtGui.QColor('white' if light else 'black')
+        self.font_color = QtGui.QColor('black' if light else 'white')
+        self.win.setBackground(self.bg_color)
+        for name in ('left', 'right', 'bottom'):
+            self._axis_colors[name] = QtGui.QColor(self.font_color)
+        for legend in (self.legend_y1, self.legend_y2):
+            if legend is not None:
+                color = QtGui.QColor(self.font_color)
+                color.setAlpha(40)
+                legend.setBrush(QtGui.QBrush(color))
+        self.apply_font_size()
+        self._update_tooltip_style()
+
+    @classmethod
     def adjust_font_size(cls, delta):
         new_font_size = max(cls.min_font_size_pt, min(cls.max_font_size_pt, cls.font_size_pt + delta))
         if new_font_size == cls.font_size_pt:
@@ -1039,6 +1079,8 @@ class OnlinePlotter:
         tick_font.setPointSizeF(size)
         label_color = self._axis_colors.get('bottom', self.font_color).name(QtGui.QColor.HexArgb)
         label_style = {"font-size": f"{size}pt"}
+        if self.tiles is not None:
+            self.ax1.setTitle(escape(self.tab_label), color=self.font_color)
 
         for name in ('left', 'bottom', 'right', 'top'):
             axis = self.ax1.getAxis(name)
@@ -1423,13 +1465,16 @@ class OnlinePlotter:
         self._plot_tooltip_enabled = False
         self._tip_label = QtWidgets.QLabel()
         self._tip_label.setWindowFlags(QtCore.Qt.ToolTip | QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowStaysOnTopHint)
+        self._update_tooltip_style()
+        self._tip_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self._tip_label.hide()
+
+    def _update_tooltip_style(self):
         tooltip_bg = self.win.backgroundBrush().color().name()
         self._tip_label.setStyleSheet(
             f"QLabel {{ background-color: {tooltip_bg}; color: {self.font_color.name()}; "
             "border: 1px solid #aaaaaa; padding: 4px 8px; }"
         )
-        self._tip_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
-        self._tip_label.hide()
 
     def _hide_tooltip(self):
         self._tip_label.hide()

@@ -152,7 +152,17 @@ class PlotTiles(QtWidgets.QWidget):
         initial = next(iter(self.choices), plots[0])
         tabs.setCurrentWidget(self.page_for(initial))
         self._connect(tabs.currentChanged, self.select)
+        if tabs.light_background is not None:
+            self.set_background(tabs.light_background)
         self.select()
+
+    def set_background(self, light):
+        color = QtGui.QColor('white' if light else 'black')
+        self.footer.setBackground(color)
+        palette = self.palette()
+        palette.setColor(QtGui.QPalette.Window, color)
+        self.setPalette(palette)
+        self.setAutoFillBackground(True)
 
     def _build_controls(self):
         # Overlay the original icons at the outside corners of the whole grid.
@@ -218,6 +228,7 @@ class PlotTiles(QtWidgets.QWidget):
             legend = p.legend_y1 if name == 'left' else p.legend_y2
             if legend is not None and legend.all_items_enabled != enabled:
                 p._toggle_axis_legend(legend)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if not hasattr(self, 'control_groups'):
