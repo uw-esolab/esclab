@@ -926,6 +926,8 @@ class OnlinePlotter:
     def _toggle_axis_legend(self, legend):
         legend.toggle_all_items()
         self._update_axis_legend_buttons()
+        if self.tiles is not None:
+            self.tiles.update_controls()
 
     def _update_axis_legend_buttons(self):
         for name, button in self._axis_legend_buttons.items():
@@ -1005,6 +1007,8 @@ class OnlinePlotter:
         self._update_axis_grid_buttons()
         self._update_axis_fit_buttons()
         self._update_axis_legend_buttons()
+        if self.tiles is not None:
+            self.tiles.update_controls()
 
     @classmethod
     def adjust_font_size(cls, delta):
@@ -1229,7 +1233,7 @@ class OnlinePlotter:
                     index = i if axis == 0 else len(self.y1_items) + i
                     self._render_array(index, axis, line, items[i], x_render, values)
 
-        if self.compact_x:
+        if self.tiles is not None and self.tiles.leader is not self:
             return
         if self._conv_bar_item is not None:
             self.ax_conv.removeItem(self._conv_bar_item)
@@ -1432,19 +1436,19 @@ class OnlinePlotter:
         self._tooltip_vline.hide()
         self._tooltip_last_idx = -1
 
-    def _on_strip_mouse_move(self, args):
+    def _on_strip_mouse_move(self, args, *, status_only=False):
         scene_pos = args[0]
 
-        if self.tiles and not self.win.isVisible():
+        if self.tiles and not status_only and not self.win.isVisible():
             return
         if not self._display_ready or self.x_data is None or self._fill_idx == 0:
             self._hide_tooltip()
             return
 
-        in_conv = not self.compact_x and self.ax_conv.vb.sceneBoundingRect().contains(scene_pos)
-        in_iter = not self.compact_x and self.ax_iter.vb.sceneBoundingRect().contains(scene_pos)
-        in_plot = self.ax1.vb.sceneBoundingRect().contains(scene_pos)
-        in_y2 = self.y2_items is not None and hasattr(self, "ax2") and self.ax2.sceneBoundingRect().contains(scene_pos)
+        in_conv = (status_only or self.tiles is None) and self.ax_conv.vb.sceneBoundingRect().contains(scene_pos)
+        in_iter = (status_only or self.tiles is None) and self.ax_iter.vb.sceneBoundingRect().contains(scene_pos)
+        in_plot = not status_only and self.ax1.vb.sceneBoundingRect().contains(scene_pos)
+        in_y2 = not status_only and self.y2_items is not None and hasattr(self, "ax2") and self.ax2.sceneBoundingRect().contains(scene_pos)
 
         if not (in_conv or in_iter or ((in_plot or in_y2) and self._plot_tooltip_enabled)):
             if self.tiles:

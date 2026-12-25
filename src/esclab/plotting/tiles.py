@@ -4,7 +4,9 @@ from html import escape
 from math import ceil, sqrt
 from warnings import warn
 
-from pyqtgraph.Qt import QtCore, QtWidgets, isQObjectAlive
+import pyqtgraph as qtg
+
+from pyqtgraph.Qt import QtCore, QtGui, QtWidgets, isQObjectAlive
 
 
 def tile_spec(tabs, shape):
@@ -88,6 +90,7 @@ class PlotTiles(QtWidgets.QWidget):
         self.choices = {}
         self.stack = None
         self.columns = {}
+        self.footer = qtg.GraphicsLayoutWidget()
         rows, cols, cells = resolve_tiles([p.tab_label for p in plots], *spec)
         grid = QtWidgets.QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -131,13 +134,120 @@ class PlotTiles(QtWidgets.QWidget):
         self.legends.setChecked(show_legends)
         self._connect(self.legends.toggled, self.set_legends)
         self.set_legends(show_legends)
+        self._build_controls()
         tabs.controls.insertWidget(tabs.controls.count() - 1, self.legends)
+        self.footer.setFixedHeight(44)
+        self.footer.ci.layout.setContentsMargins(3, 0, 3, 0)
+        self.footer.ci.layout.setVerticalSpacing(1)
+        self.footer.viewport().installEventFilter(self)
+        for row, strip in enumerate((self.leader.ax_conv, self.leader.ax_iter)):
+            self.leader.win.ci.removeItem(strip)
+            self.footer.ci.addItem(strip, row=row, col=0)
+            strip.setFixedHeight(18)
+            strip.show()
+            strip.setXLink(None)
+        grid.addWidget(self.footer, rows, 0, 1, cols)
+        self._connect(self.footer.scene().sigMouseMoved, self._footer_mouse_move)
         tabs.parentWidget().layout().addWidget(self)
         initial = next(iter(self.choices), plots[0])
         tabs.setCurrentWidget(self.page_for(initial))
         self._connect(tabs.currentChanged, self.select)
         self.select()
-        self.align_axes()
+
+    def _build_controls(self):
+        # Overlay the original icons at the outside corners of the whole grid.
+        # These widgets do not occupy a layout row or widen any tile's axes.
+        self.control_groups = {}
+        self.grid_buttons = {}
+        self.fit_buttons = {}
+        self.color_buttons = {}
+        self.series_buttons = {}
+        self._control_sources = {}
+        for name in ('bottom', 'left', 'right'):
+            source = next((p for p in self.plots if name in p._axis_grid_buttons), None)
+            if source is None:
+                continue
+            self._control_sources[name] = source
+            group = QtWidgets.QWidget(self)
+            group.setStyleSheet("QToolButton { border: none; background: transparent; padding: 0px; }")
+            layout = QtWidgets.QHBoxLayout(group)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            self.control_groups[name] = group
+
+            def add_button(target, callback):
+                button = QtWidgets.QToolButton(group)
+                button.setFixedSize(18, 18)
+                button.setIconSize(QtCore.QSize(18, 18))
+                button.setCursor(QtCore.Qt.PointingHandCursor)
+                self._connect(button.clicked, callback)
+                layout.addWidget(button)
+                target[name] = button
+
+            if name != 'bottom':
+                add_button(self.color_buttons, lambda checked, axis=name:
+                           self._control_sources[axis]._choose_axis_color(axis))
+            add_button(self.grid_buttons, lambda checked, axis=name: self._grid_changed(
+                axis, not self._control_sources[axis]._axis_grid_enabled(axis)))
+            add_button(self.fit_buttons, lambda checked, axis=name: self._fit_axes(axis))
+            if name != 'bottom':
+                add_button(self.series_buttons, lambda checked, axis=name: self._toggle_series(axis))
+            group.setFixedSize(layout.count() * 18, 18)
+            group.raise_()
+        self.update_controls()
+
+    def update_controls(self):
+        if self._disposed or not hasattr(self, '_control_sources'):
+            return
+        for name, source in self._control_sources.items():
+            for buttons, originals in (
+                (self.grid_buttons, source._axis_grid_buttons),
+                (self.fit_buttons, source._axis_fit_buttons),
+                (self.color_buttons, source._axis_color_buttons),
+                (self.series_buttons, source._axis_legend_buttons),
+            ):
+                if name in buttons:
+                    buttons[name].setIcon(QtGui.QIcon(originals[name].pixmap))
+                    buttons[name].setToolTip(originals[name].toolTip() + " (all tiles)")
+
+    def _toggle_series(self, name):
+        source = self._control_sources[name]
+        legend = source.legend_y1 if name == 'left' else source.legend_y2
+        enabled = not legend.all_items_enabled
+        for p in self._live_plots(self.plots):
+            legend = p.legend_y1 if name == 'left' else p.legend_y2
+            if legend is not None and legend.all_items_enabled != enabled:
+                p._toggle_axis_legend(legend)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, 'control_groups'):
+            return
+        for name, group in self.control_groups.items():
+            x = max(0, self.width() - group.width() - 3) if name == 'right' else 3
+            y = max(0, self.footer.y() - group.height() - 3) if name == 'bottom' else 3
+            group.move(x, y)
+            group.raise_()
+
+    def _grid_changed(self, name, enabled):
+        for p in self._live_plots(self.plots):
+            p._set_axis_grid(name, enabled)
+        self.update_controls()
+
+    def _fit_axes(self, name):
+        for p in self._live_plots(self.plots):
+            if name != 'right' or p.y2_items is not None:
+                p._fit_to_full_data(name)
+            if name == 'bottom':
+                break
+
+    def _footer_mouse_move(self, pos):
+        if not self._disposed:
+            self.leader._on_strip_mouse_move([pos], status_only=True)
+
+    def eventFilter(self, obj, event):
+        if not self._disposed and event.type() == QtCore.QEvent.Leave:
+            self.clear_cursor()
+        return super().eventFilter(obj, event)
 
     def _connect(self, signal, slot):
         signal.connect(slot)
@@ -189,6 +299,12 @@ class PlotTiles(QtWidgets.QWidget):
             self.legends.hide()
             self.legends.deleteLater()
         self.legends = None
+        self.grid_buttons.clear()
+        self.fit_buttons.clear()
+        self.color_buttons.clear()
+        self.series_buttons.clear()
+        self._control_sources.clear()
+        self.control_groups.clear()
         self.stack = None
         if isQObjectAlive(tabs):
             tabs.setVisible(tabs.current_tiles is None)
@@ -228,15 +344,15 @@ class PlotTiles(QtWidgets.QWidget):
             button = self.tabs._buttons[self.tabs.indexOf(page)]
             button.setEnabled(not tiled or p in self.choices)
         self.tabs.tab_selector.setVisible(bool(self.choices) or self.tabs.count() > len(self.pages))
+        self.align_axes()
 
     def _configure_plot(self, p, bottom):
         p.ax1.setTitle(escape(p.tab_label), color=p.font_color)
-        # Put the controls beside the title so they don't take a separate row.
-        for name, col in (('left', 0), ('right', 2)):
-            if name in p._axis_color_buttons:
-                corner = p._axis_color_buttons[name].parentItem()
-                p.ax1.layout.removeItem(corner)
-                p.ax1.layout.addItem(corner, 0, col, alignment=QtCore.Qt.AlignCenter)
+        corners = {b.parentItem() for b in p._axis_grid_buttons.values()}
+        for corner in corners:
+            p.ax1.layout.removeItem(corner)
+            corner.setParentItem(p.ax1)
+            corner.hide()
         p.win.ci.layout.setContentsMargins(3, 1, 3, 2)
         p.win.ci.layout.setVerticalSpacing(1)
         p.compact_x = not bottom
@@ -244,10 +360,9 @@ class PlotTiles(QtWidgets.QWidget):
         if not bottom:
             axis.showLabel(False)
             axis.setStyle(showValues=False)
-            # These two simulation-wide indicators repeat in every plot.
-            for strip in (p.ax_conv, p.ax_iter):
-                strip.setFixedHeight(0)
-                strip.hide()
+        for strip in (p.ax_conv, p.ax_iter):
+            strip.setFixedHeight(0)
+            strip.hide()
         for name in p._AXIS_GRID_ATTRIBUTES:
             p._set_axis_grid(name, self.plots[0]._axis_grid_enabled(name))
         p._axis_colors.update(self.plots[0]._axis_colors)
@@ -264,16 +379,19 @@ class PlotTiles(QtWidgets.QWidget):
             self._connect(p.ax2.sigRangeChangedManually, p._on_range_changed_manually)
 
     def align_axes(self):
-        """Reserve equal margins even for plots without a secondary axis."""
+        """Align displayed plots in each column using their actual axis widths."""
         if self._disposed:
             return
         for plots in self.columns.values():
             plots = self._live_plots(plots)
             if not plots:
                 continue
+            displayed = [p for p in plots if p not in self.choices
+                         or self.choices[p] == self.stack.currentIndex()]
             for name, col in (('left', 0), ('right', 2)):
-                width = max(max(72, p.ax1.getAxis(name).minimumWidth())
-                            if name in p._axis_grid_buttons else 0 for p in plots)
+                width = max((p.ax1.getAxis(name).minimumWidth()
+                            if name in p._axis_grid_buttons else 0
+                            for p in displayed), default=0)
                 for p in plots:
                     if p.ax1.layout.columnMinimumWidth(col) != width:
                         p.ax1.layout.setColumnMinimumWidth(col, width)
@@ -288,6 +406,8 @@ class PlotTiles(QtWidgets.QWidget):
             for p in self._live_plots(self.plots):
                 if p.ax1.vb is not source:
                     p.ax1.setXRange(*bounds, padding=0)
+            for strip in (self.leader.ax_conv, self.leader.ax_iter):
+                strip.setXRange(*bounds, padding=0)
         finally:
             self.syncing = False
 

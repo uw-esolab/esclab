@@ -409,10 +409,16 @@ the grid. The selector disappears when there is nothing to switch.
   Follow window, including `nmax_points` and the refresh cadence for the time
   range. Deferred plots display their data at `wait_for_plots()`.
 * Horizontal zoom, pan, and fit apply across the grid. Each y-axis retains
-  its own range. The lowest occupied tile in each column shows time labels
-  and simulation status strips.
-* The first data plot supplies the initial grid and axis colors. Grid buttons
-  and axis color changes apply to the corresponding axes across all plots.
+  its own range. The lowest occupied tile in each column shows time labels.
+  A single footer below the entire grid displays convergence and iteration
+  status, using the first live plot's history.
+* Compact icon controls sit inside the outside corners of the grid, with y1
+  at the upper left, y2 at the upper right, and x at the lower left.
+  They supply shared grid toggles, axis colors, series visibility, and axis
+  fitting. Each fit icon fits that axis in all tiles
+  while keeping the y-axis ranges independent. The first data plot supplies
+  the initial grid and axis colors. Grid buttons and axis color changes
+  apply to the corresponding axes across all plots.
   **Legends** hides or shows all legends without changing series visibility.
   **Tooltip** shares a time cursor and shows values on the hovered plot.
   **Save Image** exports the displayed grid or network.

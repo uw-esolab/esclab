@@ -188,11 +188,11 @@ def test_shared_controls_cursor_and_rewind(model, monkeypatch, tmp_path):
     a.y1_lines[0].show()
     for name in ("left", "bottom", "right"):
         old = b._axis_grid_enabled(name)
-        b._toggle_axis_grid(name)
+        grid.grid_buttons[name].click()
         assert all(p._axis_grid_enabled(name) != old for p in model._plotters)
     color = QtGui.QColor("#f87e48")
     monkeypatch.setattr(QtWidgets.QColorDialog, "getColor", lambda *args: color)
-    a._choose_axis_color("left")
+    grid.color_buttons["left"].click()
     assert all(p._axis_colors["left"] == color for p in model._plotters)
     assert not a.ax1.getAxis("bottom").label.isVisible()
 
@@ -231,6 +231,100 @@ def test_shared_controls_cursor_and_rewind(model, monkeypatch, tmp_path):
     assert QtGui.QImage(path).size() == grid.size()
     with pytest.raises(RuntimeError):
         model.set_plotter_tiles()
+
+
+def test_corner_icons_and_status_footer_for_multiple_columns(model):
+    for i in range(5):
+        model.add_plotter(float(i), float(i + 1), tab_title=str(i))
+    model.set_plotter_tiles(shape=(2, 2))
+    run_steps(model, [1.] * 5)
+    settle()
+    grid = model._plot_tiles
+    leader = grid.leader
+    assert not hasattr(grid, "toolbar")
+    left = grid.control_groups["left"]
+    right = grid.control_groups["right"]
+    bottom = grid.control_groups["bottom"]
+    assert left.isVisible() and right.isVisible() and bottom.isVisible()
+    assert left.y() == right.y() == 3
+    assert right.x() + right.width() == grid.width() - 3
+    assert bottom.x() == left.x() == 3
+    assert bottom.y() + bottom.height() <= grid.footer.y()
+    assert bottom.y() > grid.height() / 2
+    assert all(button.text() == "" for buttons in
+               (grid.color_buttons, grid.grid_buttons, grid.fit_buttons, grid.series_buttons)
+               for button in buttons.values())
+    OnlinePlotter.main_window.resize(1100, 800)
+    settle()
+    assert right.x() + right.width() == grid.width() - 3
+    assert bottom.y() + bottom.height() == grid.footer.y() - 3
+    assert grid.footer.isVisible()
+    assert grid.footer.width() == grid.width()
+    assert grid.footer.y() >= max(p.win.y() + p.win.height()
+                                 for p in model._plotters if p.win.isVisible())
+    for p in model._plotters:
+        for button in p._axis_grid_buttons.values():
+            assert not button.parentItem().isVisible()
+            assert all(p.ax1.layout.itemAt(i) is not button.parentItem()
+                       for i in range(p.ax1.layout.count()))
+        for strip in (p.ax_conv, p.ax_iter):
+            assert strip.isVisible() is (p is leader)
+            if p is leader:
+                assert strip.scene() is grid.footer.scene()
+            else:
+                assert strip.maximumHeight() == 0
+    assert leader._iter_bar_item is not None
+    for p in model._plotters:
+        if p is not leader:
+            assert p._iter_bar_item is None
+    grid.fit_buttons["bottom"].click()
+    for p in model._plotters:
+        np.testing.assert_allclose(p.ax1.viewRange()[0], leader.ax_iter.viewRange()[0])
+    leader._on_strip_mouse_move([leader.ax_iter.vb.sceneBoundingRect().center()],
+                               status_only=True)
+    assert "Iterations" in leader._tip_label.text()
+    grid.fit_buttons["left"].click()
+    for i, p in enumerate(model._plotters):
+        low, high = p.ax1.viewRange()[1]
+        assert low < i < high
+    grid.series_buttons["right"].click()
+    assert all(not p.y2_lines[0].isVisible() for p in model._plotters)
+    grid.series_buttons["right"].click()
+    assert all(p.y2_lines[0].isVisible() for p in model._plotters)
+
+
+def test_hidden_secondary_axis_does_not_reserve_column_space(model):
+    model.add_plotter(1., tab_title="A")
+    model.add_plotter(2., tab_title="B")
+    model.add_plotter(3., tab_title="C")
+    model.add_plotter(4., tab_title="D")
+    model.add_plotter(5., 6., tab_title="Stats", y2label="Iterations")
+    model.set_plotter_tiles([["A", "B"], ["C", None]])
+    run_steps(model, [1.] * 3)
+    settle()
+    grid = model._plot_tiles
+    a, b, c, d, stats = model._plotters
+    tabs = OnlinePlotter.tab_widget
+
+    def right_margin(p):
+        return p.win.viewport().width() - p.ax1.vb.sceneBoundingRect().right()
+
+    assert d.win.isVisible() and not stats.win.isVisible()
+    assert right_margin(b) == pytest.approx(right_margin(a), abs=1)
+    assert right_margin(d) == pytest.approx(right_margin(c), abs=1)
+    assert b.ax1.layout.columnMinimumWidth(2) == 0
+    # Showing a real secondary axis reserves enough room for its labels.
+    tabs._buttons[4].click()
+    settle()
+    assert stats.win.isVisible()
+    assert right_margin(b) > right_margin(a)
+    assert b.ax1.vb.sceneBoundingRect().right() == pytest.approx(
+        stats.ax1.vb.sceneBoundingRect().right(), abs=1)
+    tabs._buttons[3].click()
+    settle()
+    assert b.ax1.layout.columnMinimumWidth(2) == 0
+    assert right_margin(b) == pytest.approx(right_margin(a), abs=1)
+    assert right_margin(d) == pytest.approx(right_margin(c), abs=1)
 
 
 def test_network_uses_whole_window(model):
