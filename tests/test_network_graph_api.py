@@ -168,6 +168,68 @@ def test_connections_preparation_failure_stops_waiting(network_window, monkeypat
     assert not page._animation.isActive()
 
 
+@pytest.mark.parametrize("live", [True, False])
+def test_graph_registration_waits_for_click_without_plots(network_window, monkeypatch, live):
+    from concurrent.futures import Future
+    from esclab.plotting import network_topology
+
+    requests = []
+    pending = Future()
+
+    def request(*args):
+        requests.append(args)
+        return pending
+
+    monkeypatch.setattr(network_topology, "request_layout", request)
+    model = _build_linear_model()
+    status = model.add_network_graph(show_live=live, tab_title="My diagram")
+    assert not status["view_created"]
+    assert status["n_edges"] == 2
+    if not live:
+        network_window.build_window()
+        monkeypatch.setattr(type(network_window.app), "exec", lambda self: None)
+        model.wait_for_plots()
+    tabs = network_window.tab_widget
+    for _ in range(5):
+        network_window.app.processEvents()
+    assert tabs.count() == 0
+    assert tabs.display.currentWidget() is tabs.plots
+    assert not tabs.connections_button.isChecked()
+    assert model._network_analysis is None
+    assert model._connections_tab is None
+    assert not model._network_views
+    assert not requests
+
+    tabs.connections_button.click()
+    page = tabs.display.currentWidget()
+    assert page._message.text() == "Preparing graph..."
+    for _ in range(5):
+        network_window.app.processEvents()
+    assert page._message.isVisible()
+    assert len(requests) == 1
+    assert page._topology.widget.accessibleName() == "My diagram"
+    tabs.connections_button.click()
+    assert tabs.display.currentWidget() is tabs.plots
+    pending.cancel()
+    page._topology._finish_layout()
+    page._update_progress()
+
+
+def test_export_before_deferred_plot_keeps_connections_off(network_window, tmp_path):
+    model = _build_linear_model()
+    model.add_plotter(model.src.out, show_live=False)
+    base = tmp_path / "network"
+    result = model.add_network_graph(save_png=True, save_svg=True, path_base=base)
+    tabs = network_window.tab_widget
+    assert result["view_created"]
+    assert all(base.with_suffix(ext).stat().st_size for ext in (".png", ".svg"))
+    assert not tabs.connections_button.isChecked()
+    assert tabs.display.currentWidget() is tabs.plots
+    assert model._connections_tab is None
+    model._plotters[0]._finalize()
+    assert model._plotters[0].win.isVisible()
+
+
 def test_add_network_graph_without_gui_tab():
     model = _build_linear_model()
 

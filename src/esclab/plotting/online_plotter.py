@@ -1934,15 +1934,18 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
         self.display.currentChanged.connect(self._sync_selection)
         self.currentChanged.connect(self.select_plot)
 
+    def connections_model(self):
+        return getattr(self.currentWidget() or self.plots, 'network_model', None)
+
     def select_plot(self, *_):
         self.display.setCurrentWidget(self.plots)
         self.connections_button.setChecked(False)
-        self.connections_button.setEnabled(getattr(self.currentWidget(), 'network_model', None) is not None)
+        self.connections_button.setEnabled(self.connections_model() is not None)
         self._sync_selection()
 
     def toggle_connections(self, checked):
         if checked:
-            model = getattr(self.currentWidget(), 'network_model', None)
+            model = self.connections_model()
             if model is not None:
                 model._show_network_graph()
         else:
@@ -1953,7 +1956,6 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
             self.display.addWidget(page)
         self.display.setCurrentWidget(page)
         self.connections_button.setChecked(True)
-        self.connections_button.setEnabled(self.count() > 0)
 
     @property
     def current_tiles(self):

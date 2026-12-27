@@ -540,6 +540,8 @@ def test_network_uses_whole_window(model):
     tabs._buttons[2].click()
     tabs.connections_button.click()
     settle()
+    model._network_views[0].wait_for_layout()
+    model._connections_tab._update_progress()
     assert OnlinePlotter._current_network_view() is model._network_views[0].view
     assert not model._plot_tiles.isVisible()
     tabs.connections_button.click()

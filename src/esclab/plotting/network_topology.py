@@ -386,9 +386,10 @@ class _TopologyGraphicsView(QtWidgets.QGraphicsView):
 class _NetworkGraphTab(QtWidgets.QStackedWidget):
     """Show progress immediately and build the diagram only after a user request."""
 
-    def __init__(self, model):
+    def __init__(self, model, **options):
         super().__init__()
         self.network_model = model
+        self._options = options
         self.network_view = None
         self._topology = None
         self._dots = 0
@@ -412,7 +413,7 @@ class _NetworkGraphTab(QtWidgets.QStackedWidget):
 
     def _prepare(self):
         try:
-            self._topology = self.network_model._create_network_view(tab_container=self)
+            self._topology = self.network_model._create_network_view(tab_container=self, **self._options)
         except Exception as exc:
             self._show_error(exc)
             return
@@ -592,13 +593,10 @@ class NetworkTopologyView:
         container.setAccessibleName(tab_title)
         container.network_model = model
         self.widget = container
-        if tab_container is None:
-            tabs = OnlinePlotter.tab_widget
-            tabs.display.addWidget(container)
-            if not tabs.count():
-                tabs.show_connections(container)
-        else:
+        if tab_container is not None:
             tab_container.addWidget(container)
+        else:
+            OnlinePlotter.tab_widget.display.addWidget(container)
         OnlinePlotter.register_font_target(self)
         self.view.transform_changed_callback = self._on_view_transform_changed
         self.view.resize_changed_callback = self._on_view_resized

@@ -873,6 +873,7 @@ class Model:
         self.last_network_solver_diagnostics = None  # Latest debug/failure snapshot; arrays are copies.
         self._network_views = []
         self._connections_tab = None
+        self._connections_options = {}
         self._last_progress_line_len = 0
         self._last_progress_step = -1
         self._last_progress_wall_clock = 0.0
@@ -1192,7 +1193,7 @@ class Model:
         tabs = OnlinePlotter.tab_widget
         if (self._connections_tab is None or not isQObjectAlive(self._connections_tab)
                 or tabs.display.indexOf(self._connections_tab) < 0):
-            self._connections_tab = _NetworkGraphTab(self)
+            self._connections_tab = _NetworkGraphTab(self, **self._connections_options)
         tabs.show_connections(self._connections_tab)
 
     def _create_network_view(self, *, tab_title="Connections", include_subnetworks=True,
@@ -1211,8 +1212,6 @@ class Model:
             tab_container=tab_container,
         )
         self._network_views.append(view)
-        if tab_container is None:
-            self._connections_tab = view.widget
         return view
 
     def add_network_graph(
@@ -1228,7 +1227,7 @@ class Model:
         layout_file=None,
     ):
         """
-        Create a network diagram and optionally export it to image files.
+        Configure the Connections toggle and optionally export the diagram.
 
         Interactive plots provide a Connections toolbar button that builds the
         diagram on demand, without calling this method.
@@ -1236,7 +1235,8 @@ class Model:
         Parameters
         ----------
         show_tab : bool, optional
-            Whether to prepare the diagram for the Connections toggle. Default is True.
+            Enable the Connections toggle even when there are no plots.
+            The first click builds the interactive diagram.
         save_png : bool, optional
             Whether to export the graph to a PNG file. Default is False.
         save_svg : bool, optional
@@ -1251,7 +1251,7 @@ class Model:
         tab_title : str, optional
             Accessible name for the diagram. Default is "Connections".
         show_live : bool, optional
-            Whether to create the diagram immediately. Set to False to defer until wait_for_plots().
+            Set to False to defer toolbar setup and exports until wait_for_plots().
         layout_file : str, optional
             Path to a JSON layout file produced by the Save Layout button. When provided the node
             positions stored in the file supersede the automatically generated layout.
@@ -1265,58 +1265,57 @@ class Model:
             - 'n_components' (int): Number of components in the model.
             - 'n_edges' (int): Number of edges (connections) analyzed.
         """
-        if not self.is_initialized:
-            self.initialize()
-        if self._network_analysis is None:
-            self._build_network_analysis()
-
         if (save_png or save_svg) and not path_base:
             raise ValueError("path_base is required when save_png or save_svg is enabled.")
 
-        if not show_live:
-            self._deferred_network_graphs.append({
-                "show_tab": show_tab,
-                "save_png": save_png,
-                "save_svg": save_svg,
-                "path_base": path_base,
-                "include_subnetworks": include_subnetworks,
-                "show_connection_labels": show_connection_labels,
-                "tab_title": tab_title,
-                "layout_file": layout_file,
-            })
-            return {
-                "view_created": False,
-                "exported_paths": (),
-                "n_components": len(self._components),
-                "n_edges": len(self._network_analysis["edges"]) if self._network_analysis is not None else 0,
-            }
+        if not self.is_initialized:
+            self.initialize()
+        # Analysis-only callers use the execution plan. Toolbar registration
+        # needs only the counts until the solver or the first click needs it.
+        if not show_tab and self._network_analysis is None:
+            self._build_network_analysis()
 
-        view = None
-        if show_tab or save_png or save_svg:
-            view = self._create_network_view(
-                tab_title=tab_title,
-                include_subnetworks=include_subnetworks,
-                show_connection_labels=show_connection_labels,
-                layout_file=layout_file,
-            )
+        options = dict(tab_title=tab_title, include_subnetworks=include_subnetworks,
+                       show_connection_labels=show_connection_labels, layout_file=layout_file)
+        exports = []
+        if save_png:
+            exports.append(f"{path_base}.png")
+        if save_svg:
+            exports.append(f"{path_base}.svg")
+        if show_live:
+            self._configure_network_graph(show_tab, options, exports)
+        else:
+            self._deferred_network_graphs.append((show_tab, options, exports))
 
-        exported_paths = []
-        if view is not None and path_base:
-            if save_png:
-                png_path = f"{path_base}.png"
-                view.export_png(png_path)
-                exported_paths.append(png_path)
-            if save_svg:
-                svg_path = f"{path_base}.svg"
-                view.export_svg(svg_path)
-                exported_paths.append(svg_path)
-
+        if self._network_analysis is None:
+            outputs = {id(out) for c in self._components for out in c.get_outputs()}
+            n_edges = sum(id(port.connection.source) in outputs for c in self._components
+                          for port in c.get_inputs(connected_only=True))
+        else:
+            n_edges = len(self._network_analysis["edges"])
         return {
-            "view_created": view is not None,
-            "exported_paths": tuple(exported_paths),
+            "view_created": show_live and bool(exports),
+            "exported_paths": tuple(exports) if show_live else (),
             "n_components": len(self._components),
-            "n_edges": len(self._network_analysis["edges"]) if self._network_analysis is not None else 0,
+            "n_edges": n_edges,
         }
+
+    def _configure_network_graph(self, show_tab, options, exports):
+        if show_tab:
+            self._connections_options = options
+            OnlinePlotter.build_window()
+            tabs = OnlinePlotter.tab_widget
+            if not tabs.count():
+                # A graph-only window still needs a model for the first click.
+                tabs.plots.network_model = self
+                tabs.select_plot()
+        if exports:
+            view = self._create_network_view(**options)
+            for path in exports:
+                if path.endswith(".png"):
+                    view.export_png(path)
+                else:
+                    view.export_svg(path)
 
     def wait_for_plots(self):
         """
@@ -1329,20 +1328,8 @@ class Model:
             if not plotter.show_live:
                 plotter._finalize()
 
-        # Instantiate any deferred network graph views.
-        for kwargs in self._deferred_network_graphs:
-            if kwargs.get("show_tab") or kwargs.get("save_png") or kwargs.get("save_svg"):
-                view = self._create_network_view(
-                    tab_title=kwargs["tab_title"],
-                    include_subnetworks=kwargs["include_subnetworks"],
-                    show_connection_labels=kwargs["show_connection_labels"],
-                    layout_file=kwargs.get("layout_file"),
-                )
-                if kwargs.get("path_base"):
-                    if kwargs.get("save_png"):
-                        view.export_png(f"{kwargs['path_base']}.png")
-                    if kwargs.get("save_svg"):
-                        view.export_svg(f"{kwargs['path_base']}.svg")
+        for show_tab, options, exports in self._deferred_network_graphs:
+            self._configure_network_graph(show_tab, options, exports)
         self._deferred_network_graphs.clear()
 
         app = OnlinePlotter.app
