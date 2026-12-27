@@ -828,7 +828,7 @@ class Model:
         # difficult problems, at the cost of more iterations.
         progress_update = 200  # [msec] Minimum clock time between terminal progress updates, in milliseconds
         quiet = False  # Hide terminal progress and component call order; keep warnings and diagnostics.
-        print_messages = True  # Print component call order and missing network equation notices.
+        print_messages = False  # Opt in to component call order and missing network equation notices.
         network_solver_debug = False  # Print every coupled solve, including labeled A, b, and x.
         network_solver_condition_warning = 1.e12  # Warning threshold when diagnostics are computed.
         global_plotter_args = {}  # Defaults for new data plotters; excludes y1 and y2.
