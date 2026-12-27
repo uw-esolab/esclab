@@ -1,7 +1,7 @@
 """Run with python -X utf8 -m esclab.models.sample_plotter_tiles.
 
 Switch between Selected realization and Statistics in the lower-right tile.
-Open Connections to inspect the network, then click a plot title to return.
+Click Connections in the toolbar to generate the network, then click a plot title to return.
 """
 
 from esclab.models.sample_array_io import create_model as create_array_model
@@ -11,7 +11,6 @@ def create_model():
     model = create_array_model()
     model.add_plotter(model.source.signal, tab_title="Input", y1label="Input")
     model.add_plotter_simstats(tab_title="Statistics")
-    model.add_network_graph()
     model.set_plotter_tiles([
         ["Input", "Spaghetti"],
         ["Percentile band", None],

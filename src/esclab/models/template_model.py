@@ -71,8 +71,7 @@ model.add_plotter([model.ca_1.y_out, model.ca_2.y_out, model.cb.y_out],
 # Add multiple plotters as desired.
 # model.add_plotter([model.ca_1.x_in, model.ca_2.x_in, model.cb.x_in], y1label="Current (A)", update_every=5, nmax_points=1000, show_live=True)
 
-# [optional] Add a network graph to visualize the model structure. This is available for models that have coupled_eqn solving.
-# model.add_network_graph()
+# Click Connections in the plot window toolbar to generate the network graph.
 
 # ----------------------------------------------------------
 # Run the simulation

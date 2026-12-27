@@ -384,6 +384,14 @@ class OnlinePlotter:
         tab_widget.background_button = background_button
         tab_widget.light_background = None
         background_button.clicked.connect(cls.set_plot_background)
+
+        connections_button = QtWidgets.QPushButton("Connections")
+        connections_button.setToolTip("Generate and display the model's network connections")
+        connections_button.clicked.connect(cls.show_network_graph)
+        tab_widget.connections_button = connections_button
+        tab_widget.currentChanged.connect(cls._update_connections_button)
+        controls_layout.addWidget(connections_button)
+        connections_button.setEnabled(False)
         
         controls_layout.addStretch()
 
@@ -442,6 +450,17 @@ class OnlinePlotter:
         cls.main_window = main_window
         cls.tab_widget = tab_widget
         return main_window
+
+    @classmethod
+    def _update_connections_button(cls, *_):
+        widget = cls.tab_widget.currentWidget()
+        cls.tab_widget.connections_button.setEnabled(getattr(widget, 'network_model', None) is not None)
+
+    @classmethod
+    def show_network_graph(cls):
+        model = getattr(cls.tab_widget.currentWidget(), 'network_model', None)
+        if model is not None:
+            model._show_network_graph()
 
     @classmethod
     def cycle_tabs(cls, forward=True):
@@ -630,7 +649,7 @@ class OnlinePlotter:
     y2 | [d, e, f, ...] component input or output values to be plotted on axis 2
     """
 
-    def __init__(self, y1, y2, y1lim, y2lim, y1label, y2label, nmax_points, update_every, plotter_size=(0.9, 0.9), tab_title=None, show_live=True, time_units='sec', *, font_size=None, font_color='#c0c0c0', bg_color=None, line_weights=2, line_styles=None, line_colors=None, grid=True, grid_horizontal=True, grid_vertical=True, show_grid=True, show_y1grid=None, show_y2grid=None, show_xgrid=None, array_config=None):
+    def __init__(self, y1, y2, y1lim, y2lim, y1label, y2label, nmax_points, update_every, plotter_size=(0.9, 0.9), tab_title=None, show_live=True, time_units='sec', *, font_size=None, font_color='#c0c0c0', bg_color=None, line_weights=2, line_styles=None, line_colors=None, grid=True, grid_horizontal=True, grid_vertical=True, show_grid=True, show_y1grid=None, show_y2grid=None, show_xgrid=None, array_config=None, _network_model=None):
         """Plot time supplied in seconds using the selected display units.
 
         time_units must be nsec, msec, sec (default), min, hr, day, week,
@@ -646,6 +665,7 @@ class OnlinePlotter:
         self.time_units = time_units
         self._seconds_per_time_unit = self._SECONDS_PER_TIME_UNIT[time_units]
         self.show_live = show_live
+        self._network_model = _network_model
         self.tiles = None
         self.compact_x = False
         self._display_ready = show_live
@@ -832,6 +852,7 @@ class OnlinePlotter:
         self.app = OnlinePlotter.app
 
         self.win = qtg.GraphicsLayoutWidget()
+        self.win.network_model = self._network_model
         self._gesture_event_filter = _PlotterGestureEventFilter(self)
         self.win.viewport().installEventFilter(self._gesture_event_filter)
         if self.bg_color is not None:

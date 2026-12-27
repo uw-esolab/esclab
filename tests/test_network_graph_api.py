@@ -1,3 +1,5 @@
+import pytest
+
 from esclab.simulate import Component, Model
 from esclab.plotting.network_topology import NetworkTopologyView
 
@@ -33,6 +35,110 @@ def _build_linear_model():
     model.connect(model.src.out, model.pipe.inlet)
     model.connect(model.pipe.outlet, model.sink.inlet)
     return model
+
+
+@pytest.fixture
+def network_window(monkeypatch):
+    from esclab.plotting import OnlinePlotter
+
+    for key in ("main_window", "tab_widget", "follow_button", "tooltip_button"):
+        monkeypatch.setattr(OnlinePlotter, key, None)
+    for key in ("instances", "font_targets", "tab_shortcuts"):
+        monkeypatch.setattr(OnlinePlotter, key, [])
+    yield OnlinePlotter
+    for plot in OnlinePlotter.instances:
+        plot._tip_label.close()
+    if OnlinePlotter.main_window is not None:
+        OnlinePlotter.main_window.close()
+        OnlinePlotter.main_window.deleteLater()
+        OnlinePlotter.app.processEvents()
+
+
+@pytest.mark.parametrize("mode", ["live", "deferred", "tiled"])
+def test_connections_button_builds_once_on_demand(network_window, monkeypatch, mode):
+    from concurrent.futures import Future
+    from esclab.plotting import network_topology
+
+    pending = Future()
+    requested = []
+    original_layout = network_topology.request_layout
+
+    def delayed_layout(*args):
+        requested.append(args)
+        return pending
+
+    monkeypatch.setattr(network_topology, "request_layout", delayed_layout)
+    model = _build_linear_model()
+    model.add_plotter(model.src.out, show_live=mode != "deferred")
+    if mode == "deferred":
+        assert model._network_analysis is None
+        model._plotters[0]._finalize()
+    elif mode == "tiled":
+        model.set_plotter_tiles()
+        model._setup_plot_tiles()
+    tabs = network_window.tab_widget
+    assert model._network_analysis is None
+    assert not model._network_views
+    assert not requested
+    assert tabs.count() == 1
+    assert tabs.connections_button.isEnabled()
+
+    tabs.connections_button.click()
+    page = tabs.currentWidget()
+    assert page is model._connections_tab
+    assert page._message.text() == "Preparing graph..."
+    assert page.currentWidget() is page._waiting
+    assert not requested
+    tabs.connections_button.click()
+    assert tabs.count() == 2
+    for _ in range(5):
+        network_window.app.processEvents()
+    assert len(requested) == 1
+    assert len(model._network_views) == 1
+    assert page.currentWidget() is page._waiting
+    before = page._message.text()
+    page._animation.timeout.emit()
+    assert page._message.text() != before
+
+    pending.set_result(original_layout(*requested[0]).result(timeout=30))
+    page._topology._finish_layout()
+    page._update_progress()
+    assert page.currentWidget() is page._topology.widget
+    assert page.network_view is page._topology.view
+    assert page.network_view.isVisible()
+    assert not page._animation.isActive()
+    tabs.setCurrentIndex(0)
+    tabs.connections_button.click()
+    assert tabs.currentWidget() is page
+    assert tabs.count() == 2
+    assert len(requested) == 1
+    if model._plot_tiles is not None:
+        model.dispose_plotter_tiles()
+
+
+@pytest.mark.parametrize("stage", ["preparation", "layout"])
+def test_connections_preparation_failure_stops_waiting(network_window, monkeypatch, stage):
+    from concurrent.futures import Future
+    from esclab.plotting import network_topology
+
+    model = _build_linear_model()
+    model.add_plotter(model.src.out)
+    if stage == "preparation":
+        def fail(**kwargs):
+            raise RuntimeError("Preparation failed")
+        monkeypatch.setattr(model, "_create_network_view", fail)
+    else:
+        failed = Future()
+        failed.set_exception(RuntimeError("Layout failed"))
+        monkeypatch.setattr(network_topology, "request_layout", lambda *args: failed)
+    network_window.tab_widget.connections_button.click()
+    page = model._connections_tab
+    for _ in range(5):
+        network_window.app.processEvents()
+    assert page.currentWidget() is page._waiting
+    assert "Could not prepare graph" in page._message.text()
+    assert "failed" in page._message.text()
+    assert not page._animation.isActive()
 
 
 def test_add_network_graph_without_gui_tab():

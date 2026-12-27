@@ -872,6 +872,7 @@ class Model:
         self._network_solver_reported_issues = set()
         self.last_network_solver_diagnostics = None  # Latest debug/failure snapshot; arrays are copies.
         self._network_views = []
+        self._connections_tab = None
         self._last_progress_line_len = 0
         self._last_progress_step = -1
         self._last_progress_wall_clock = 0.0
@@ -1181,7 +1182,39 @@ class Model:
             if not isinstance(y2, type([])):
                 y2t = [y2]
 
-        self._plotters.append(OnlinePlotter(y1=y1t, y2=y2t, **options))
+        self._plotters.append(OnlinePlotter(y1=y1t, y2=y2t, _network_model=self, **options))
+
+    def _show_network_graph(self):
+        """Open the connections tab on demand, reusing it on later clicks."""
+        from pyqtgraph.Qt import isQObjectAlive
+        from esclab.plotting.network_topology import _NetworkGraphTab
+
+        tabs = OnlinePlotter.tab_widget
+        if (self._connections_tab is None or not isQObjectAlive(self._connections_tab)
+                or tabs.indexOf(self._connections_tab) < 0):
+            self._connections_tab = _NetworkGraphTab(self)
+            tabs.addTab(self._connections_tab, "Connections")
+        tabs.setCurrentWidget(self._connections_tab)
+
+    def _create_network_view(self, *, tab_title="Connections", include_subnetworks=True,
+                             show_connection_labels=None, layout_file=None, tab_container=None):
+        if not self.is_initialized:
+            self.initialize()
+        if self._network_analysis is None:
+            self._build_network_analysis()
+        if layout_file is None:
+            candidate = f"{os.path.splitext(sys.argv[0])[0]}.json"
+            if os.path.isfile(candidate):
+                layout_file = candidate
+        view = NetworkTopologyView(
+            self, tab_title=tab_title, include_subnetworks=include_subnetworks,
+            show_connection_labels=show_connection_labels, layout_file=layout_file,
+            tab_container=tab_container,
+        )
+        self._network_views.append(view)
+        if tab_container is None:
+            self._connections_tab = view.widget
+        return view
 
     def add_network_graph(
         self,
@@ -1197,6 +1230,9 @@ class Model:
     ):
         """
         Create a topology graph tab and optionally export it to image files.
+
+        Interactive plots provide a Connections toolbar button that builds the
+        diagram on demand, without calling this method.
 
         Parameters
         ----------
@@ -1258,23 +1294,12 @@ class Model:
 
         view = None
         if show_tab or save_png or save_svg:
-            # Try loading a stored layout file of the same name as the model script
-            try:
-                if layout_file is None:
-                    lf_name = f"{os.path.splitext(sys.argv[0])[0]}.json"
-                    if os.path.isfile(lf_name):
-                        layout_file = lf_name
-            except Exception:
-                pass
-
-            view = NetworkTopologyView(
-                self,
+            view = self._create_network_view(
                 tab_title=tab_title,
                 include_subnetworks=include_subnetworks,
                 show_connection_labels=show_connection_labels,
                 layout_file=layout_file,
             )
-            self._network_views.append(view)
 
         exported_paths = []
         if view is not None and path_base:
@@ -1308,14 +1333,12 @@ class Model:
         # Instantiate any deferred network graph views.
         for kwargs in self._deferred_network_graphs:
             if kwargs.get("show_tab") or kwargs.get("save_png") or kwargs.get("save_svg"):
-                view = NetworkTopologyView(
-                    self,
+                view = self._create_network_view(
                     tab_title=kwargs["tab_title"],
                     include_subnetworks=kwargs["include_subnetworks"],
                     show_connection_labels=kwargs["show_connection_labels"],
                     layout_file=kwargs.get("layout_file"),
                 )
-                self._network_views.append(view)
                 if kwargs.get("path_base"):
                     if kwargs.get("save_png"):
                         view.export_png(f"{kwargs['path_base']}.png")

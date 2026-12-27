@@ -383,6 +383,59 @@ class _TopologyGraphicsView(QtWidgets.QGraphicsView):
             self.show_changed_callback()
 
 
+class _NetworkGraphTab(QtWidgets.QStackedWidget):
+    """Show progress immediately and build the diagram only after a user request."""
+
+    def __init__(self, model):
+        super().__init__()
+        self.network_model = model
+        self.network_view = None
+        self._topology = None
+        self._dots = 0
+        waiting = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(waiting)
+        self._message = QtWidgets.QLabel("Preparing graph...")
+        self._message.setAlignment(QtCore.Qt.AlignCenter)
+        self._message.setWordWrap(True)
+        layout.addWidget(self._message)
+        self.addWidget(waiting)
+        self._waiting = waiting
+        self._animation = QtCore.QTimer(self)
+        self._animation.setInterval(250)
+        self._animation.timeout.connect(self._update_progress)
+        self._animation.start()
+        # Return to Qt first so the selected tab can display its waiting page.
+        self._prepare_timer = QtCore.QTimer(self)
+        self._prepare_timer.setSingleShot(True)
+        self._prepare_timer.timeout.connect(self._prepare)
+        self._prepare_timer.start(0)
+
+    def _prepare(self):
+        try:
+            self._topology = self.network_model._create_network_view(tab_container=self)
+        except Exception as exc:
+            self._show_error(exc)
+            return
+        self._update_progress()
+
+    def _show_error(self, error):
+        self._animation.stop()
+        self._message.setText(f"Could not prepare graph: {error}")
+
+    def _update_progress(self):
+        if self._topology is not None:
+            if self._topology._layout_error is not None:
+                self._show_error(self._topology._layout_error)
+                return
+            if self._topology._layout_ready:
+                self._animation.stop()
+                self.network_view = self._topology.view
+                self.setCurrentWidget(self._topology.widget)
+                return
+        self._dots = self._dots % 3 + 1
+        self._message.setText("Preparing graph" + "." * self._dots)
+
+
 class NetworkTopologyView:
     OVERVIEW_EDGE_LIMIT = 60
     NODE_WIDTH = 140
@@ -409,6 +462,7 @@ class NetworkTopologyView:
         include_subnetworks=True,
         show_connection_labels=None,
         layout_file=None,
+        tab_container=None,
     ):
         self.model = model
         self.include_subnetworks = include_subnetworks
@@ -535,7 +589,12 @@ class NetworkTopologyView:
         vlayout.addWidget(splitter, 1)
         container.setLayout(vlayout)
         container.network_view = self.view
-        OnlinePlotter.tab_widget.addTab(container, tab_title)
+        container.network_model = model
+        self.widget = container
+        if tab_container is None:
+            OnlinePlotter.tab_widget.addTab(container, tab_title)
+        else:
+            tab_container.addWidget(container)
         OnlinePlotter.register_font_target(self)
         self.view.transform_changed_callback = self._on_view_transform_changed
         self.view.resize_changed_callback = self._on_view_resized
@@ -593,7 +652,12 @@ class NetworkTopologyView:
             return
         self._splitter.setEnabled(True)
         self._toolbar.setEnabled(not self._grouped)
-        self._draw_topology(refit_view=self._layout_refit)
+        try:
+            self._draw_topology(refit_view=self._layout_refit)
+        except Exception as exc:
+            self._layout_error = exc
+            self._summary.setText(f"Graph rendering failed: {exc}")
+            return
         if self._zoom_anchor:
             anchor, point = self._zoom_anchor
             center = self.view.mapToScene(self.view.viewport().rect().center())
@@ -616,6 +680,8 @@ class NetworkTopologyView:
         self._layout_future.result(timeout=timeout)
         if self._layout_timer.isActive():
             self._finish_layout()
+        if self._layout_error is not None:
+            raise self._layout_error
 
     def _build_inspector(self):
         panel = QtWidgets.QWidget()

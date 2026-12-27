@@ -99,7 +99,6 @@ model.add_plotter([model.vs.i_out, model.r1.i_out, model.r2.i_out, model.l.i_out
                   update_every=5, 
                   nmax_points=1000)
 
-model.add_network_graph()
 
 # ----------------------------------------------------------
 # Run the simulation

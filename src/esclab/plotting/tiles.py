@@ -107,6 +107,7 @@ class PlotTiles(QtWidgets.QWidget):
             index = tabs.indexOf(p.win)
             tabs.removeTab(index)
             page = QtWidgets.QWidget()
+            page.network_model = p._network_model
             page.plot_tiles = self
             tabs.insertTab(index, page, p.tab_label)
             self.pages[page] = p
