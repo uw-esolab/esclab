@@ -1616,6 +1616,7 @@ class OnlinePlotter:
         self._tooltip_last_idx = -1
         self._plot_tooltip_enabled = False
         self._tip_label = QtWidgets.QLabel()
+        self._tip_label.setTextFormat(QtCore.Qt.PlainText)
         self._tip_label.setWindowFlags(QtCore.Qt.ToolTip | QtCore.Qt.FramelessWindowHint | QtCore.Qt.WindowStaysOnTopHint)
         self._update_tooltip_style()
         self._tip_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
@@ -1707,37 +1708,65 @@ class OnlinePlotter:
             return
         self._tooltip_last_idx = idx
 
+        mean_column = None
         if in_conv or in_iter:
             count = self.iter_count_data[idx]
             count_text = f"{count:.0f}" if np.isfinite(count) else "N/A"
             text = f"time | {t:.6g} {self.time_units}\nConv failures: {self.conv_data[idx]:.1%}\nIterations: {count_text}"
         else:
-            lines = [f"time | {t:.6g} {self.time_units}"]
             display_items = self.y1_items + (self.y2_items if self.y2_items is not None else [])
-            ncmax = -1
-            for item in display_items:
-                ncmax = max(ncmax, len(item.name))
+            rows = []
             for j, item in enumerate(display_items):
-                unit_str = f" {item.units}" if item.units else ""
-                # which axis data are we pointing at?
                 axis_data = self.y1_data if j < len(self.y1_items) else self.y2_data
                 jj = j if j < len(self.y1_items) else j - len(self.y1_items)
                 # Inspect only the hovered step, never the complete history.
                 value = axis_data[jj][idx]
                 if np.ndim(value):
-                    low, high = self.array_config[j]['percentiles']
-                    lower, upper = np.percentile(value, (low, high))
-                    summary = (f'mean {np.mean(value):.4g}; '
-                               f'p{low:g} {lower:.4g}; p{high:g} {upper:.4g}; '
-                               f'min {np.min(value):.4g}; max {np.max(value):.4g}')
+                    lower, upper = np.percentile(value, (5, 95))
+                    values = (np.min(value), lower, np.mean(value), upper, np.max(value))
+                    rows.append(tuple(f'{v:.4g}' for v in values))
                 else:
-                    summary = f'{value:.4g}'
-                lines.append(f"{item.name:<{ncmax}s} | {summary}{unit_str}")
+                    rows.append(f'{value:.4g}')
+            name_width = max(len(item.name) for item in display_items)
+            if any(isinstance(row, tuple) for row in rows):
+                headings = ('min', 'p5', 'mean', 'p95', 'max')
+                width = max(len(cell) for row in rows if isinstance(row, tuple)
+                            for cell in (*row, *headings))
+                mean_column = (width, rows)
+                time_header = f"time || {t:.6g} {self.time_units}"
+                name_width = max(name_width, len(time_header))
+                lines = [f"{time_header:<{name_width + 4}}( "
+                         + " | ".join(f"{heading:^{width}}" for heading in headings) + " )"]
+                for item, row in zip(display_items, rows):
+                    summary = ("( " + " | ".join(f"{cell:>{width}}" for cell in row) + " )"
+                               if isinstance(row, tuple) else row)
+                    unit_str = f" {item.units}" if item.units else ""
+                    lines.append(f"{item.name:<{name_width}} || {summary}{unit_str}")
+            else:
+                lines = [f"time | {t:.6g} {self.time_units}"]
+                for item, row in zip(display_items, rows):
+                    unit_str = f" {item.units}" if item.units else ""
+                    lines.append(f"{item.name:<{name_width}} | {row}{unit_str}")
             text = "\n".join(lines)
 
-        tooltip_font = QtGui.QFont('Consolas')
+        tooltip_font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
         tooltip_font.setPointSizeF(self.plot_font_size)
         self._tip_label.setFont(tooltip_font)
+        text_format = QtCore.Qt.PlainText
+        if mean_column is not None:
+            width, rows = mean_column
+            start = name_width + 6 + 2 * (width + 3)
+            end = start + width
+            formatted = []
+            for index, line in enumerate(lines):
+                if index == 0 or isinstance(rows[index - 1], tuple):
+                    formatted.append(escape(line[:start]) + "<b>"
+                                     + escape(line[start:end]) + "</b>" + escape(line[end:]))
+                else:
+                    formatted.append(escape(line))
+            text = '<pre style="margin:0">' + "\n".join(formatted) + '</pre>'
+            text_format = QtCore.Qt.RichText
+        self._tip_label.setTextFormat(text_format)
         self._tip_label.setText(text)
         self._position_tooltip()
 

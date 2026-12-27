@@ -131,7 +131,9 @@ def test_follow_moves_back_and_tooltips_recompute_after_repeated_restore(live, p
         position = plotter.ax1.vb.mapViewToScene(QtCore.QPointF(2, y_center))
         plotter._on_strip_mouse_move((position,))
         assert plotter._tooltip_last_idx == 2
-        assert plotter._tip_label.text().startswith('time | 2 min\n')
+        document = QtGui.QTextDocument()
+        document.setHtml(plotter._tip_label.text())
+        assert document.toPlainText().startswith('time || 2 min')
         assert plotter._tooltip_vline.value() == pytest.approx(2)
 
 

@@ -96,6 +96,46 @@ def test_tooltip_flips_at_window_edges_even_for_same_sample(model, monkeypatch, 
     assert bounds.contains(p._tip_label.geometry())
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_realization_tooltip_has_shared_statistic_columns(model, live):
+    from esclab.simulate import Component
+
+    outputs = []
+    values = (np.array([-100000., 0., 1., 2., 500.]),
+              np.array([1e-6, 10., 20., 30., 40.]), 3.)
+    for name, value in zip(("component.short", "component.longer_name", "component.scalar"), values):
+        output = Component.Output()
+        output.name, output.v = name, value
+        outputs.append(output)
+    p = OnlinePlotter(outputs[:1], outputs[1:], None, None, "Left", "Right", 100, 1,
+                      show_live=live, array_config=dict(percentiles=(25, 75)))
+    p.log_step(2.)
+    p._finalize()
+    OnlinePlotter.tab_widget.setCurrentWidget(p.win)
+    settle()
+    p._plot_tooltip_enabled = True
+    p._on_strip_mouse_move([p.ax1.vb.sceneBoundingRect().center()])
+    document = QtGui.QTextDocument()
+    document.setHtml(p._tip_label.text())
+    rows = document.toPlainText().splitlines()
+    assert p._tip_label.text().count("<b>") == 3
+    assert document.find("mean").charFormat().fontWeight() == QtGui.QFont.Bold
+    assert document.find("min").charFormat().fontWeight() != QtGui.QFont.Bold
+    assert rows[0].startswith("time || 2 sec")
+    assert [cell.strip() for cell in rows[0].split("( ")[1].split(" )")[0].split("|")] == [
+        "min", "p5", "mean", "p95", "max"]
+    starts = [row.index("(") for row in rows[:3]]
+    assert len(set(starts)) == 1
+    columns = [row.split("( ")[1].split(" )")[0].split("|") for row in rows[:3]]
+    assert len({len(cell) for row in columns for cell in row[1:-1]}) == 1
+    for cells, value in zip(columns[1:], values[:2]):
+        p5, p95 = np.percentile(value, (5, 95))
+        expected = (min(value), p5, np.mean(value), p95, max(value))
+        assert [cell.strip() for cell in cells] == [f"{v:.4g}" for v in expected]
+    assert rows[3].startswith("component.scalar")
+    assert rows[3].endswith("|| 3")
+
+
 def test_partial_destruction_retires_grid(model):
     model.add_plotter(1., tab_title="A")
     model.add_plotter(2., 3., tab_title="B")
