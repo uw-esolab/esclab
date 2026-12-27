@@ -719,6 +719,9 @@ class NetworkTopologyView:
         self._pattern = None
         self._filter_error = None
         self._table_nodes = None
+        self._profile_enabled = None
+        self._profile_times = {}
+        self._profile_total_ns = 0
         self._search = QtWidgets.QLineEdit()
         self._search.setPlaceholderText("Filter components and signals")
         self._search.setClearButtonEnabled(True)
@@ -742,7 +745,7 @@ class NetworkTopologyView:
         row.addWidget(self._sort_order)
         layout.addLayout(row)
         self._table = QtWidgets.QTableWidget(0, 2)
-        self._table.setHorizontalHeaderLabels(["Component class", "Component name"])
+        self._table.setHorizontalHeaderLabels(["Component", "Name"])
         self._table.verticalHeader().hide()
         self._table.verticalHeader().setDefaultSectionSize(23)
         self._table.horizontalHeader().setStretchLastSection(True)
@@ -752,6 +755,7 @@ class NetworkTopologyView:
         self._table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self._table.setShowGrid(False)
         self._table.setAlternatingRowColors(True)
+        self._update_profile_times()
         self._table.itemClicked.connect(self._activate_component)
         self._table.itemActivated.connect(self._activate_component)
         layout.addWidget(self._table, 2)
@@ -793,6 +797,7 @@ class NetworkTopologyView:
         self._update_inspector()
 
     def _sort_table(self):
+        self._update_profile_times()
         nodes = sorted(self._table_nodes, key=self._component_sort_key)
         self._populate_table(nodes)
         self._select_table_row(nodes)
@@ -800,8 +805,55 @@ class NetworkTopologyView:
     def _component_sort_key(self, component):
         if self._sort_order.currentIndex() == 0:
             return self._rank[component]
+        if self._sort_order.currentIndex() == 2:
+            return (-self._profile_times.get(id(component), 0), self._rank[component])
         return (type(component).__name__.casefold(), self._names[component].casefold(),
                 self._rank[component])
+
+    def _update_profile_times(self):
+        enabled = bool(self.model.settings.profile_units)
+        changed = enabled != self._profile_enabled
+        if changed:
+            self._profile_enabled = enabled
+            self._sort_order.blockSignals(True)
+            if enabled:
+                self._sort_order.addItem("Profiler time (largest first)")
+            elif self._sort_order.count() > 2:
+                if self._sort_order.currentIndex() == 2:
+                    self._sort_order.setCurrentIndex(0)
+                self._sort_order.removeItem(2)
+            self._sort_order.blockSignals(False)
+            self._table.setColumnCount(3 if enabled else 2)
+            self._table.setHorizontalHeaderLabels(
+                ["Component", "Name", "Time [ms]"] if enabled else ["Component", "Name"])
+            if enabled:
+                self._table.setColumnWidth(1, 140)
+                self._table.horizontalHeaderItem(2).setToolTip(
+                    "Cumulative time across all profiled component phases. "
+                    "Percentage of total component time across the model; excludes plotters and GUI.")
+        times = {key: sum(elapsed for _, elapsed in counters)
+                 for key, (_, counters) in self.model._unit_profile.items()} if enabled else {}
+        changed = changed or times != self._profile_times
+        self._profile_times = times
+        self._profile_total_ns = sum(times.values())
+        return changed
+
+    def _populate_profile_cells(self, nodes):
+        if not self._profile_enabled:
+            return
+        for row, c in enumerate(nodes):
+            elapsed = self._profile_times.get(id(c), 0)
+            percent = 100.0 * elapsed / self._profile_total_ns if self._profile_total_ns else 0.0
+            text = f"{elapsed / 1e6:,.0f} ({percent:.1f}%)"
+            cell = self._table.item(row, 2)
+            if cell is None:
+                cell = QtWidgets.QTableWidgetItem()
+                cell.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+                cell.setToolTip(self._table.horizontalHeaderItem(2).toolTip())
+                self._table.setItem(row, 2, cell)
+            cell.setData(QtCore.Qt.UserRole, self._indexes[c])
+            if cell.text() != text:
+                cell.setText(text)
 
     def _select_table_row(self, nodes):
         if self._inspected_component in nodes:
@@ -811,9 +863,10 @@ class NetworkTopologyView:
 
     def _populate_table(self, nodes):
         table = self._table
-        table.clearSelection()
         if self._table_nodes == nodes:
+            self._populate_profile_cells(nodes)
             return
+        table.clearSelection()
         self._table_nodes = list(nodes)
         table.setRowCount(len(nodes))
         for row, c in enumerate(nodes):
@@ -822,6 +875,7 @@ class NetworkTopologyView:
                 cell.setData(QtCore.Qt.UserRole, self._indexes[c])
                 cell.setToolTip(self._title(c))
                 table.setItem(row, col, cell)
+        self._populate_profile_cells(nodes)
         table.scrollToTop()
 
     def _fit_neighbors(self, centers):
@@ -923,7 +977,11 @@ class NetworkTopologyView:
             self._jump_to_node(target)
 
     def _refresh_details(self):
-        if self._layout_timer.isActive() or not self._detail.isVisible():
+        if self._layout_timer.isActive():
+            return
+        if self.widget.isVisible() and self._update_profile_times():
+            self._sort_table()
+        if not self._detail.isVisible():
             return
         item = self._signals.currentItem()
         if item is not None and item.data(QtCore.Qt.UserRole)[1] is not None:
@@ -999,6 +1057,7 @@ class NetworkTopologyView:
             item.setToolTip("Click for details. Double-click to visit " + self._names[target])
 
     def _update_inspector(self):
+        self._update_profile_times()
         selected = {c for c, key in self._component_layout_keys.items()
                     if ('node', key) in self._selected_items}
         active = bool(self._selected_items)

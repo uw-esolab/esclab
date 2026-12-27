@@ -538,6 +538,78 @@ def test_nested_tear_levels_follow_existing_execution_order():
     ]
 
 
+def test_component_profile_times_sort_filter_and_refresh(network_window, monkeypatch):
+    model = _build_linear_model()
+    model.settings.profile_units = True
+    model.add_network_graph(show_tab=False)
+    view = NetworkTopologyView(model)
+    view.wait_for_layout()
+    monkeypatch.setattr(view.widget, 'isVisible', lambda: True)
+    table = view._table
+    assert [table.horizontalHeaderItem(i).text() for i in range(3)] == [
+        'Component', 'Name', 'Time [ms]']
+    assert all(table.item(row, 2).text() == '0 (0.0%)' for row in range(3))
+
+    # Include multiple phases and display time, which must not enter the denominator.
+    model._unit_profile = {
+        id(model.src): (model.src, [[1, 100_000_000], [1, 400_000_000]]),
+        id(model.pipe): (model.pipe, [[1, 233_000_000]]),
+        id(model.sink): (model.sink, [[1, 267_000_000]]),
+    }
+    from esclab.simulate import _UNIT_PROFILE_BUCKETS
+    for _, counters in model._unit_profile.values():
+        counters.extend([[0, 0] for _ in range(len(_UNIT_PROFILE_BUCKETS) - len(counters))])
+    model._display_profile = {('gui', 0): ('GUI', 'OnlinePlotter', [1, 9_000_000_000])}
+    view._refresh_details()
+    assert [table.item(row, 2).text() for row in range(3)] == [
+        '500 (50.0%)', '233 (23.3%)', '267 (26.7%)']
+    view._sort_order.setCurrentIndex(2)
+    assert view._table_nodes == [model.src, model.sink, model.pipe]
+    assert [table.item(row, 2).text() for row in range(3)] == [
+        '500 (50.0%)', '267 (26.7%)', '233 (23.3%)']
+
+    # Activating a timing cell must inspect the component on that row after sorting.
+    table.itemActivated.emit(table.item(2, 2))
+    assert view._inspected_component is model.pipe
+    model._unit_profile[id(model.pipe)][1][0][1] = 1_233_000_000
+    view._refresh_details()
+    assert view._table_nodes == [model.pipe, model.src, model.sink]
+    assert table.currentRow() == 0
+    assert table.item(0, 2).text() == '1,233 (61.6%)'
+    table.itemActivated.emit(table.item(0, 2))
+    assert view._inspected_component is model.pipe
+    view._search.setText('_Pipe')
+    assert table.rowCount() == 1
+    assert table.item(0, 2).text() == '1,233 (61.6%)'
+    view._search.clear()
+
+    # Ties use execution order; a filtered list keeps the whole-model denominator.
+    model._unit_profile[id(model.sink)][1][0][1] = 500_000_000
+    view._refresh_details()
+    assert view._table_nodes == [model.pipe, model.src, model.sink]
+
+
+def test_component_profile_controls_follow_setting(network_window, monkeypatch):
+    model = _build_linear_model()
+    model.add_network_graph(show_tab=False)
+    view = NetworkTopologyView(model)
+    view.wait_for_layout()
+    monkeypatch.setattr(view.widget, 'isVisible', lambda: True)
+    assert view._table.columnCount() == 2
+    assert view._sort_order.count() == 2
+    model.settings.profile_units = True
+    view._refresh_details()
+    assert view._table.columnCount() == 3
+    assert view._sort_order.count() == 3
+    view._sort_order.setCurrentIndex(2)
+    assert view._table_nodes == [model.src, model.pipe, model.sink]
+    model.settings.profile_units = False
+    view._refresh_details()
+    assert view._table.columnCount() == 2
+    assert view._sort_order.count() == 2
+    assert view._sort_order.currentIndex() == 0
+
+
 def test_elk_geometry_and_cache():
     from math import isclose
 

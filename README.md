@@ -120,6 +120,14 @@ diagram renders. Toggle it off to return to the last plot or tile grid.
 The next click reopens the same diagram. Scripts can use `add_network_graph()`
 for explicit graph creation and PNG/SVG exports.
 
+With `model.settings.profile_units = True`, the network component list includes
+`Component | Name | Time [ms]`. Each time shows the cumulative total across all
+profiled component phases and its percentage of total component time, for example
+`233 (6.2%)`. Choose **Profiler time (largest first)** in the sort menu to put
+the most expensive components at the top. Values refresh while the simulation
+runs. Filtering the list does not change the percentage denominator; plotter and
+GUI time are excluded.
+
 ### Simulation messages and finalization
 
 Set `model.settings.quiet = True` before stepping to hide the terminal progress
