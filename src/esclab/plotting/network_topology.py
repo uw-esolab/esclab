@@ -947,9 +947,9 @@ class NetworkTopologyView:
         src, dst, data = self._records[index]
         conn = data['connection']
         feedback = (src, dst) in self.model._network_analysis['back_edges']
-        lines = [data['source_full'], ' -> ' + data['dest_full'],
-                 'Feedback (older value)' if feedback else 'Forward',
-                 f"Solve group: {conn.solve_group if conn.solve_group is not None else '-'}"]
+        lines = [data['source_full'] + ' \u2794 ' + data['dest_full'],
+                 'Direction: ' + ('\u25C0 Feedback' if feedback else 'Forward'),
+                 f"Solve group: {conn.solve_group if conn.solve_group is not None else 'None'}"]
         if conn.has_step_history:
             lines.extend([f"Last step converged: {bool(conn.last_step_is_converged)}",
                           f"Iterations: {conn.last_step_n_iter}",
@@ -959,18 +959,19 @@ class NetworkTopologyView:
             lines.append("No completed step")
         lines.append(f"Tolerances: abs {conn.tol_abs}, rel {conn.tol_rel}")
         value = np.array2string(np.asarray(conn.source.v), precision=5, threshold=8)
-        lines.append(f"Source: {value} {conn.source.units}")
+        lines.append(f"Source value: {value} {conn.source.units}")
         self._set_details("\n".join(lines))
 
     def _component_info(self, c):
         lines = [self._title(c), f"Execution #{self._rank[c]+1} | SCC {self._scc[c]}"]
         if c in self._pivots:
-            lines.append(f"Tear pivot at level {self._pivots[c]}")
+            lines.append(f"Tear at nested loop level {self._pivots[c]}")
         incoming = [d['connection'] for _, dst, d in self._records if dst is c]
         checked = [x for x in incoming if x.has_step_history]
         if checked:
-            failed = sum(not x.last_step_is_converged for x in checked)
-            lines.append(f"Last step: {failed}/{len(checked)} inputs unconverged")
+            nfailed = sum(not x.last_step_is_converged for x in checked)
+            nchecked = len(checked)
+            lines.append(f"Last step: {nchecked-nfailed}/{nchecked} inputs converged")
         profile = self.model._unit_profile.get(id(c))
         if profile:
             from esclab.simulate import _UNIT_PROFILE_BUCKETS
@@ -980,7 +981,7 @@ class NetworkTopologyView:
             steps = counters['calculate', 'final_pass'][0]
             lines.append(f"Profiled time: {sum(t for _, t in profile[1])/1e6:.3f} ms")
             if steps:
-                lines.append(f"Mean calls per timestep: {calls/steps:.2f} (includes final pass)")
+                lines.append(f"Mean calls per timestep: {calls/steps:.2f}")
         return "\n".join(lines)
 
     def _row(self, title, target=None, index=None):
@@ -1088,9 +1089,9 @@ class NetworkTopologyView:
                 if src is single:
                     directions.append(('Outputs', dst))
             for section, other in directions:
-                label = f"{data['source_full']} -> {data['dest_full']}"
+                label = f"{data['source_full']} \u2794 {data['dest_full']}"
                 if (src, dst) in self.model._network_analysis['back_edges']:
-                    label += " [feedback]"
+                    label += " \u25C0"
                 sections.setdefault(section, []).append((label, other, index))
         if self._inspecting_group:
             self._summary.setText(f"{len(members)} components | "
