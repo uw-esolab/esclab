@@ -252,6 +252,126 @@ def test_add_network_graph_requires_path_for_export():
         raise AssertionError("Expected ValueError when save_png=True without path_base")
 
 
+def test_dragging_connections_and_moving_components(network_window):
+    from pyqtgraph.Qt import QtCore
+
+    model = _build_linear_model()
+    model.add_network_graph(show_tab=False)
+    view = NetworkTopologyView(model)
+    view.wait_for_layout()
+    view._snap_to_grid_enabled = False
+    first = view._edge_layout_key(model.src, model.pipe)
+    second = view._edge_layout_key(model.pipe, model.sink)
+    sink = view._node_rects[model.sink].center()
+
+    def move_sink(center):
+        view._on_node_drag_finished(model.sink, center)
+        network_window.app.processEvents()
+        return view._rendered_edge_paths[second]
+
+    path = move_sink(sink + QtCore.QPointF(100, 80))
+    assert len(path) == 4
+    view._on_item_selected('edge', second)
+    view._on_edge_segment_drag_finished(second, 1, 20)
+    network_window.app.processEvents()
+    assert view._rendered_edge_paths[second][1].x() == path[1].x() + 20
+    assert view._edge_highlights[second].isVisible()
+    view._on_item_selected('edge', first)
+    assert not view._edge_highlights[second].isVisible()
+    assert view._edge_highlights[first].isVisible()
+    view._on_item_selected('node', view._component_layout_keys[model.sink])
+    assert not view._edge_highlights[first].isVisible()
+
+    # Move the input back under its source, to the left of the old bend.
+    original = view._rendered_edge_paths[first]
+    path = move_sink(view._node_rects[model.pipe].center() + QtCore.QPointF(-40, 80))
+    assert view._rendered_edge_paths[first] == original
+    assert len(path) == 2
+    assert path[0].x() == path[1].x()
+    assert path[0].y() == view._node_rects[model.pipe].bottom()
+    assert path[1].y() == view._node_rects[model.sink].top()
+
+    # Above the output, the route must still leave right and enter left.
+    path = move_sink(view._node_rects[model.pipe].center() + QtCore.QPointF(-40, -80))
+    assert path[0].x() == view._node_rects[model.pipe].right()
+    assert path[-1].x() == view._node_rects[model.sink].left()
+    assert path[-2].x() < path[-1].x()
+    assert path[1].x() > path[0].x()
+    for a, b in view._path_segments(path):
+        assert a.x() == b.x() or a.y() == b.y()
+        for rect in view._node_rects.values():
+            assert not view._segment_intersects_rect(a, b, rect.adjusted(1, 1, -1, -1))
+
+    assert len(move_sink(sink)) == 2
+
+
+def test_saved_vertical_connection_reroutes_when_blocked(network_window, tmp_path):
+    from pyqtgraph.Qt import QtCore
+
+    model = _build_linear_model()
+    model.add_network_graph(show_tab=False)
+    view = NetworkTopologyView(model)
+    view.wait_for_layout()
+    view._snap_to_grid_enabled = False
+    center = view._node_rects[model.pipe].center()
+    view._on_node_drag_finished(model.sink, center + QtCore.QPointF(0, 160))
+    network_window.app.processEvents()
+    layout = tmp_path / "stacked.json"
+    view.save_layout(layout)
+    restored = NetworkTopologyView(model, layout_file=layout)
+    restored.wait_for_layout()
+    key = restored._edge_layout_key(model.pipe, model.sink)
+    assert len(restored._rendered_edge_paths[key]) == 2
+
+    restored._on_node_drag_finished(model.src, center + QtCore.QPointF(0, 80))
+    network_window.app.processEvents()
+    path = restored._rendered_edge_paths[key]
+    assert path[0].x() == restored._node_rects[model.pipe].right()
+    assert path[-1].x() == restored._node_rects[model.sink].left()
+    for a, b in restored._path_segments(path):
+        assert not restored._segment_intersects_rect(a, b, restored._node_rects[model.src])
+
+
+def test_moving_summary_rebuilds_all_input_paths(network_window):
+    from pyqtgraph.Qt import QtCore
+
+    class Summary(_Sink):
+        extra = Component.Input(0.0)
+
+    model = Model()
+    model.a = _Source()
+    model.b = _Source()
+    model.summary = Summary()
+    model.connect(model.a.out, model.summary.inlet)
+    model.connect(model.b.out, model.summary.extra)
+    model.add_network_graph(show_tab=False)
+    view = NetworkTopologyView(model)
+    view.wait_for_layout()
+    view._snap_to_grid_enabled = False
+    original = view._rendered_edge_paths
+    center = view._node_rects[model.summary].center()
+    upper, lower = sorted((model.a, model.b), key=lambda node: view._node_rects[node].top())
+    shift = view._node_rects[lower].center() + QtCore.QPointF(0, 80) - center
+    view._on_node_drag_finished(model.summary, center + shift)
+    network_window.app.processEvents()
+
+    direct = view._rendered_edge_paths[view._edge_layout_key(lower, model.summary)]
+    assert len(direct) == 2
+    assert direct[0].x() == direct[1].x()
+    assert direct[0].y() == view._node_rects[lower].bottom()
+    assert direct[1].y() == view._node_rects[model.summary].top()
+
+    # The lower source blocks a vertical line from the upper source.
+    key = view._edge_layout_key(upper, model.summary)
+    path = view._rendered_edge_paths[key]
+    assert path[0] == original[key][0]
+    assert path[-1] == original[key][-1] + shift
+    assert path[-2].x() < path[-1].x()
+    assert path[-2].y() == path[-1].y()
+    assert max(p.x() for p in path) < original[key][-1].x()
+    assert min(p.x() for p in path) < view._node_rects[model.summary].left()
+
+
 def test_orthogonal_intersections_include_boundary_and_reversed_lines():
     from pyqtgraph.Qt import QtCore
 

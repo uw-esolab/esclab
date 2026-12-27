@@ -1,5 +1,7 @@
+from bisect import bisect_right
 from concurrent.futures import Future
 from functools import lru_cache
+from heapq import heappop, heappush
 from pathlib import Path
 
 import json
@@ -1010,7 +1012,10 @@ class NetworkTopologyView:
         self._recenter_node_labels()
         for (src, dst) in self._display_groups:
             key = self._edge_layout_key(src, dst)
-            related = src in selected or dst in selected or ('edge', key) in self._selected_items
+            edge_selected = ('edge', key) in self._selected_items
+            if key in self._edge_highlights:
+                self._edge_highlights[key].setVisible(edge_selected)
+            related = src in selected or dst in selected or edge_selected
             for item in self._edge_items.get(key, ()):
                 item.setOpacity(1.0 if related or not active else 0.09)
             if related:
@@ -1157,6 +1162,7 @@ class NetworkTopologyView:
                 positions[comp] = QtCore.QPointF(x, y)
         edge_connections_by_pair = self._display_groups
         self._edge_items = {}
+        self._edge_highlights = {}
         edge_set = sorted(edge_connections_by_pair.keys(), key=lambda pair: (pair[0].name, pair[1].name))
 
         plan_colors = self._plan_color_map(analysis) if self.include_subnetworks else {}
@@ -1170,22 +1176,21 @@ class NetworkTopologyView:
                 color = QtGui.QColor(49, 82, 144)
             self._draw_node(comp, positions[comp], label_map[comp], color)
 
+        vertical_paths = self._vertical_connections(edge_set)
         edge_draw_data = []
         for src, dst in edge_set:
             is_feedback = (src, dst) in self._feedback_edge_pairs
-            route = self._routes[self._ids[src], self._ids[dst]]
-            auto_path_points = [QtCore.QPointF(x, y) for x, y in route]
-            if positions[src] != original[src] or positions[dst] != original[dst]:
-                # Preserve ELK port offsets when a saved or dragged node moves.
-                moved = self._copy_path_points(auto_path_points)
-                moved[0] += positions[src] - original[src]
-                moved[-1] += positions[dst] - original[dst]
-                auto_path_points = self._reanchor_override_path(moved, moved)
-                auto_path_points = self._orthogonalize_path(auto_path_points)
-            if auto_path_points is None or len(auto_path_points) < 2:
-                continue
             edge_key = self._edge_layout_key(src, dst)
-            path_points = auto_path_points if self._grouped else self._apply_edge_path_override(edge_key, auto_path_points)
+            path_points = vertical_paths.get((src, dst))
+            if path_points is None:
+                route = self._routes[self._ids[src], self._ids[dst]]
+                path_points = [QtCore.QPointF(x, y) for x, y in route]
+                if positions[src] != original[src] or positions[dst] != original[dst]:
+                    start = path_points[0] + (positions[src] - original[src])
+                    end = path_points[-1] + (positions[dst] - original[dst])
+                    path_points = self._route_between_ports(start, end)
+                if not self._grouped:
+                    path_points = self._apply_edge_path_override(edge_key, path_points)
             if path_points is None or len(path_points) < 2:
                 continue
             self._rendered_edge_paths[edge_key] = self._copy_path_points(path_points)
@@ -1385,9 +1390,117 @@ class NetworkTopologyView:
     def _copy_path_points(path_points):
         return [QtCore.QPointF(point.x(), point.y()) for point in path_points]
 
+    def _vertical_connections(self, edges):
+        """Find direct bottom-to-top runs without another ELK layout pass."""
+        # Index the equal-height nodes by vertical tracks. Only the next node
+        # below the source can receive a straight connection on a given track.
+        spacing = 10
+        clearance = 6
+        tracks = {}
+        for rect in self._node_rects.values():
+            first = math.ceil((rect.left() - clearance) / spacing)
+            last = math.floor((rect.right() + clearance) / spacing)
+            for track in range(first, last + 1):
+                tracks.setdefault(track, []).append(rect.top())
+        for tops in tracks.values():
+            tops.sort()
+
+        paths = {}
+        for src, dst in edges:
+            source, target = self._node_rects[src], self._node_rects[dst]
+            if target.top() - source.bottom() < 12:
+                continue
+            # Stay clear of rounded corners and leave room for the arrowhead.
+            left = max(source.left(), target.left()) + 14
+            right = min(source.right(), target.right()) - 14
+            if left > right:
+                continue
+            track = round((left + right) / (2 * spacing))
+            x = track * spacing
+            if not left <= x <= right:
+                continue
+            tops = tracks[track]
+            if tops[bisect_right(tops, source.top())] == target.top():
+                paths[src, dst] = [QtCore.QPointF(x, source.bottom()), QtCore.QPointF(x, target.top())]
+        return paths
+
+    def _route_between_ports(self, start, end):
+        """Route east-facing outputs to west-facing inputs around current nodes."""
+        gap = end.x() - start.x()
+        margin = min(8.0, gap / 2) if gap > 0 else 8.0
+        exit_x = start.x() + margin
+        entry_x = end.x() - margin
+        obstacles = [rect.adjusted(-margin, -margin, margin, margin)
+                     for rect in self._node_rects.values()]
+
+        def clear(x, y, nx, ny):
+            # Allow travel along the boundary of the padded rectangle.
+            x1, x2 = sorted((x, nx))
+            y1, y2 = sorted((y, ny))
+            return not any(x1 < r.right() and x2 > r.left()
+                           and y1 < r.bottom() and y2 > r.top() for r in obstacles)
+
+        # Try a centered dogleg before searching around obstacles.
+        point = QtCore.QPointF
+        middle = (start.x() + end.x()) / 2
+        if (gap > 0 and clear(exit_x, start.y(), middle, start.y())
+                and clear(middle, start.y(), middle, end.y())
+                and clear(middle, end.y(), entry_x, end.y())):
+            return self._simplify_path([start, point(middle, start.y()), point(middle, end.y()), end])
+
+        # A* on the grid of obstacle boundaries. Include the incoming axis
+        # in each state so a slightly longer run can save several bends.
+        xs = {exit_x, entry_x}
+        ys = {start.y(), end.y()}
+        for rect in obstacles:
+            xs.update((rect.left(), rect.right()))
+            ys.update((rect.top(), rect.bottom()))
+        xs, ys = sorted(xs), sorted(ys)
+        origin = (xs.index(exit_x), ys.index(start.y()), True)
+        costs = {origin: 0.0}
+        previous = {}
+        queue = [(0.0, 0.0, origin)]
+        while queue:
+            _, cost, state = heappop(queue)
+            if cost > costs[state]:
+                continue
+            i, j, horizontal = state
+            x, y = xs[i], ys[j]
+            if x == entry_x and y == end.y():
+                path = [end]
+                while state != origin:
+                    i, j, _ = state
+                    path.append(point(xs[i], ys[j]))
+                    state = previous[state]
+                path.extend((point(exit_x, start.y()), start))
+                return self._simplify_path(path[::-1])
+
+            for ni, nj in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)):
+                if not (0 <= ni < len(xs) and 0 <= nj < len(ys)):
+                    continue
+                nx, ny = xs[ni], ys[nj]
+                neighbor = (ni, nj, j == nj)
+                bend = 0 if horizontal == (j == nj) else 16
+                distance = cost + abs(nx - x) + abs(ny - y) + bend
+                if distance >= costs.get(neighbor, math.inf) or not clear(x, y, nx, ny):
+                    continue
+                previous[neighbor] = state
+                costs[neighbor] = distance
+                estimate = abs(nx - entry_x) + abs(ny - end.y())
+                heappush(queue, (distance + estimate, distance, neighbor))
+
+        # Overlapping components can enclose a port completely.
+        return self._simplify_path([start, point(exit_x, start.y()), point(exit_x, end.y()), end])
+
     def _apply_edge_path_override(self, edge_key, auto_path_points):
         override_points = self._edge_path_overrides.get(edge_key)
         if not override_points:
+            return auto_path_points
+
+        # A saved vertical connection can become blocked by a third node.
+        # Its endpoints cannot be reused on the horizontal fallback route.
+        if len(override_points) == 2 and override_points[0].x() == override_points[1].x():
+            self._edge_path_overrides.pop(edge_key, None)
             return auto_path_points
 
         path_points = self._copy_path_points(override_points)
@@ -1740,7 +1853,6 @@ class NetworkTopologyView:
         return max(segments, key=lambda seg: QtCore.QLineF(seg[0], seg[1]).length())
 
     def _draw_edge(self, edge_key, src_component, dst_component, path_points, label_segment, own_segments, edge_connections, src_object_label, dst_object_label, is_feedback=False):
-        is_selected = ('edge', edge_key) in self._selected_items
         override_rgb = self._edge_color_overrides.get(edge_key)
         if is_feedback:
             base_color = QtGui.QColor(*override_rgb) if override_rgb is not None else QtGui.QColor(140, 140, 140)
@@ -1758,12 +1870,6 @@ class NetworkTopologyView:
         items = self._edge_items[edge_key] = []
         segments = self._path_segments(path_points)
         n_segments = len(segments)
-        if is_selected:
-            glow_pen = QtGui.QPen(QtGui.QColor(255, 200, 0, 200))
-            glow_pen.setWidth(6)
-            for seg_start, seg_end in segments:
-                glow_item = self.scene.addLine(QtCore.QLineF(seg_start, seg_end), glow_pen)
-                glow_item.setZValue(0.8)
         for segment_index, (seg_start, seg_end) in enumerate(segments):
             items.append(self.scene.addLine(QtCore.QLineF(seg_start, seg_end), line_pen))
 
@@ -1803,6 +1909,12 @@ class NetworkTopologyView:
         path.moveTo(path_points[0])
         for pt in path_points[1:]:
             path.lineTo(pt)
+
+        glow_pen = QtGui.QPen(QtGui.QColor(255, 200, 0, 200), 6)
+        glow = self.scene.addPath(path, glow_pen)
+        glow.setAcceptedMouseButtons(QtCore.Qt.NoButton)
+        glow.setZValue(-0.1)
+        self._edge_highlights[edge_key] = glow
 
         hit_item = QtWidgets.QGraphicsPathItem(path)
 
@@ -2391,6 +2503,12 @@ class NetworkTopologyView:
         if layout_key is None:
             layout_key = str(getattr(comp, "name", "") or "").strip() 
         self._override_positions[layout_key] = (new_center.x(), new_center.y())
+        # The editable layout also stores a copy of every initial ELK route.
+        # Discard only the bends attached to the component that actually moved.
+        if new_center != self._node_rects[comp].center():
+            for src, dst in self._display_groups:
+                if comp in (src, dst):
+                    self._edge_path_overrides.pop(self._edge_layout_key(src, dst), None)
         QtCore.QTimer.singleShot(0, self._draw_topology)
 
     def _on_edge_segment_drag_finished(self, edge_key, segment_index, delta):
