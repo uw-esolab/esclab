@@ -162,8 +162,17 @@ def test_array_rendering_both_axes_and_buffer_growth(live, mode, plots, monkeypa
 
     monkeypatch.setattr(np, 'percentile', track_percentile)
     plotter._on_strip_mouse_move((position,))
-    summary = 'mean 5.333; p10 2.4; p90 8.8; min 2; max 10 kW'
-    assert plotter._tip_label.text().count(summary) == 2
+    document = QtGui.QTextDocument()
+    document.setHtml(plotter._tip_label.text())
+    tooltip_rows = document.toPlainText().splitlines()
+    headings = tooltip_rows[0].split('( ')[1].split(' )')[0].split('|')
+    assert [cell.strip() for cell in headings] == ['min', 'p5', 'mean', 'p95', 'max']
+    summaries = [row for row in tooltip_rows if row.startswith('ensemble')]
+    assert len(summaries) == 2
+    for summary in summaries:
+        cells = summary.split('( ')[1].split(' )')[0].split('|')
+        assert [cell.strip() for cell in cells] == ['2.000', '2.200', '5.333', '9.400', '10.00']
+        assert summary.endswith(' kW')
     # Compute on each axis's hovered row only; moving within that timestep
     # reuses the visible tooltip rather than recomputing the statistics.
     assert percentile_calls == [(3,), (3,)]
@@ -235,7 +244,7 @@ def test_sample_model_short_run(plots, realization_count):
     np.testing.assert_allclose(model.historian[model.response.result.name], expected_output)
     np.testing.assert_allclose(model.response.signal.v, expected_input[-1])
     assert [p.array_config[0]['mode'] for p in model._plotters] == [
-        'fill_between', 'spaghetti', 'indices']
+        'spaghetti', 'fill_between', 'indices']
     for plotter in model._plotters:
         plotter._finalize()
         assert plotter.y1_data[0][:3].shape == (3, realization_count)

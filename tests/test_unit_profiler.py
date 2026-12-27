@@ -103,4 +103,5 @@ def test_unit_profiler_dataframe(monkeypatch):
     assert plotting.calls == 1
     assert plotting.mean_us == 1.
     assert pd.isna(plotting.percent_unit_time)
-    assert plotter.logged[1] == dict(timestep=display.settings.timestep)
+    assert plotter.logged[1] == dict(timestep=display.settings.timestep,
+                                   iteration_count=display.iteration + 1)
