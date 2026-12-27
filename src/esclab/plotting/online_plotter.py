@@ -1742,9 +1742,9 @@ class OnlinePlotter:
                 if np.ndim(value):
                     lower, upper = np.percentile(value, (5, 95))
                     values = (np.min(value), lower, np.mean(value), upper, np.max(value))
-                    rows.append(tuple(f'{v:.4g}' for v in values))
+                    rows.append(tuple(f'{v:#.4g}' for v in values))
                 else:
-                    rows.append(f'{value:.4g}')
+                    rows.append(f'{value:#.4g}')
             name_width = max(len(item.name) for item in display_items)
             if any(isinstance(row, tuple) for row in rows):
                 headings = ('min', 'p5', 'mean', 'p95', 'max')
@@ -1762,9 +1762,10 @@ class OnlinePlotter:
                     lines.append(f"{item.name:<{name_width}} || {summary}{unit_str}")
             else:
                 lines = [f"time | {t:.6g} {self.time_units}"]
+                value_width = max(len(row) for row in rows)
                 for item, row in zip(display_items, rows):
                     unit_str = f" {item.units}" if item.units else ""
-                    lines.append(f"{item.name:<{name_width}} | {row}{unit_str}")
+                    lines.append(f"{item.name:<{name_width}} | {row:>{value_width}}{unit_str}")
             text = "\n".join(lines)
 
         tooltip_font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)

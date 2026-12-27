@@ -131,9 +131,9 @@ def test_realization_tooltip_has_shared_statistic_columns(model, live):
     for cells, value in zip(columns[1:], values[:2]):
         p5, p95 = np.percentile(value, (5, 95))
         expected = (min(value), p5, np.mean(value), p95, max(value))
-        assert [cell.strip() for cell in cells] == [f"{v:.4g}" for v in expected]
+        assert [cell.strip() for cell in cells] == [f"{v:#.4g}" for v in expected]
     assert rows[3].startswith("component.scalar")
-    assert rows[3].endswith("|| 3")
+    assert rows[3].endswith("|| 3.000")
 
 
 def test_partial_destruction_retires_grid(model):
