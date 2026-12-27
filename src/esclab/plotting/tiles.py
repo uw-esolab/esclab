@@ -46,7 +46,7 @@ def resolve_tiles(titles, names, shape):
         index = next((i for i in remaining if titles[i] == name), None)
         if index is None:
             warn(f"Ignoring tile {name!r}: no unused data plot with that title. "
-                 "Network tabs always open full-window.", stacklevel=2)
+                 "Network diagrams open from the Connections toolbar button.", stacklevel=2)
             continue
         remaining.remove(index)
         named.append(index)
@@ -152,6 +152,7 @@ class PlotTiles(QtWidgets.QWidget):
         initial = next(iter(self.choices), plots[0])
         tabs.setCurrentWidget(self.page_for(initial))
         self._connect(tabs.currentChanged, self.select)
+        self._connect(tabs.connections_button.toggled, self.select)
         if tabs.light_background is not None:
             self.set_background(tabs.light_background)
         self.select()
@@ -350,7 +351,7 @@ class PlotTiles(QtWidgets.QWidget):
         tiled = selected is not None
         self.tabs.setVisible(self.tabs.current_tiles is None)
         self.setVisible(tiled)
-        self.legends.setVisible(tiled)
+        self.legends.setVisible(tiled and not self.tabs.connections_button.isChecked())
         for page, p in self.pages.items():
             button = self.tabs._buttons[self.tabs.indexOf(page)]
             button.setEnabled(not tiled or p in self.choices)

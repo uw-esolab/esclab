@@ -536,15 +536,16 @@ def test_network_uses_whole_window(model):
         model.step()
     settle()
     tabs = OnlinePlotter.tab_widget
-    tabs._buttons[3].click()
-    tabs._buttons[0].click()
+    assert tabs.count() == 3
+    tabs._buttons[2].click()
+    tabs.connections_button.click()
     settle()
     assert OnlinePlotter._current_network_view() is model._network_views[0].view
     assert not model._plot_tiles.isVisible()
-    tabs._buttons[1].click()
+    tabs.connections_button.click()
     settle()
     assert [p.win.isVisible() for p in model._plotters] == [True, False, True]
-    assert tabs._buttons[3].isChecked()
+    assert tabs._buttons[2].isChecked()
 
 
 def test_wheel_and_pan_across_columns(model):

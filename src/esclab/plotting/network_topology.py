@@ -589,10 +589,14 @@ class NetworkTopologyView:
         vlayout.addWidget(splitter, 1)
         container.setLayout(vlayout)
         container.network_view = self.view
+        container.setAccessibleName(tab_title)
         container.network_model = model
         self.widget = container
         if tab_container is None:
-            OnlinePlotter.tab_widget.addTab(container, tab_title)
+            tabs = OnlinePlotter.tab_widget
+            tabs.display.addWidget(container)
+            if not tabs.count():
+                tabs.show_connections(container)
         else:
             tab_container.addWidget(container)
         OnlinePlotter.register_font_target(self)

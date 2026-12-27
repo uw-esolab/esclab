@@ -1185,16 +1185,15 @@ class Model:
         self._plotters.append(OnlinePlotter(y1=y1t, y2=y2t, _network_model=self, **options))
 
     def _show_network_graph(self):
-        """Open the connections tab on demand, reusing it on later clicks."""
+        """Reuse the model's diagram across toolbar toggles."""
         from pyqtgraph.Qt import isQObjectAlive
         from esclab.plotting.network_topology import _NetworkGraphTab
 
         tabs = OnlinePlotter.tab_widget
         if (self._connections_tab is None or not isQObjectAlive(self._connections_tab)
-                or tabs.indexOf(self._connections_tab) < 0):
+                or tabs.display.indexOf(self._connections_tab) < 0):
             self._connections_tab = _NetworkGraphTab(self)
-            tabs.addTab(self._connections_tab, "Connections")
-        tabs.setCurrentWidget(self._connections_tab)
+        tabs.show_connections(self._connections_tab)
 
     def _create_network_view(self, *, tab_title="Connections", include_subnetworks=True,
                              show_connection_labels=None, layout_file=None, tab_container=None):
@@ -1229,7 +1228,7 @@ class Model:
         layout_file=None,
     ):
         """
-        Create a topology graph tab and optionally export it to image files.
+        Create a network diagram and optionally export it to image files.
 
         Interactive plots provide a Connections toolbar button that builds the
         diagram on demand, without calling this method.
@@ -1237,7 +1236,7 @@ class Model:
         Parameters
         ----------
         show_tab : bool, optional
-            Whether to show the graph in a tab. Default is True.
+            Whether to prepare the diagram for the Connections toggle. Default is True.
         save_png : bool, optional
             Whether to export the graph to a PNG file. Default is False.
         save_svg : bool, optional
@@ -1250,9 +1249,9 @@ class Model:
             Port names are shown in the inspector by default. Pass True to
             also draw legacy labels on the ungrouped graph.
         tab_title : str, optional
-            Title for the graph tab. Default is "Connections".
+            Accessible name for the diagram. Default is "Connections".
         show_live : bool, optional
-            Whether to instantiate the tab immediately. Default is True. Set to False to defer until wait_for_plots().
+            Whether to create the diagram immediately. Set to False to defer until wait_for_plots().
         layout_file : str, optional
             Path to a JSON layout file produced by the Save Layout button. When provided the node
             positions stored in the file supersede the automatically generated layout.

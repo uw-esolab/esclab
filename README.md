@@ -114,12 +114,11 @@ registration order before the ordinary pass. A graph preview does not change
 the component call order. The first step uses the completed model. See
 [planned initial guess guidance](docs/component_ordering.md) for follow-up work.
 
-Click **Connections** in the plot window's top toolbar to generate and display
-the network diagram. The diagram is built on the first click, with an animated
-"Preparing graph..." message until rendering finishes. Later clicks return to
-the same tab. This works with live, deferred, and tiled plots; scripts do not
-need to call `add_network_graph()`. That method remains available for explicit
-graph creation and PNG/SVG exports.
+Toggle **Show network connections** in the top toolbar to open the diagram.
+The first click shows an animated "Preparing graph..." message while the
+diagram renders. Toggle it off to return to the last plot or tile grid.
+The next click reopens the same diagram. Scripts can use `add_network_graph()`
+for explicit graph creation and PNG/SVG exports.
 
 ### Simulation messages and finalization
 

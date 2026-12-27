@@ -41,7 +41,15 @@ def plotter_button(symbol, description, *, checkable=False):
 
 
 def _draw_toolbar_symbol(painter, symbol, color):
-    if symbol in ('font_up', 'font_down'):
+    if symbol == 'connections':
+        painter.drawLine(12, 7, 12, 17)
+        painter.drawLine(4, 12, 20, 12)
+        for x in (4, 20):
+            painter.drawLine(x, 12, x, 17)
+        painter.setBrush(color)
+        for x, y in ((12, 5), (4, 19), (12, 19), (20, 19)):
+            painter.drawRoundedRect(QtCore.QRectF(x - 2.5, y - 2.5, 5, 5), 1, 1)
+    elif symbol in ('font_up', 'font_down'):
         painter.drawLine(2, 20, 8, 4)
         painter.drawLine(8, 4, 14, 20)
         painter.drawLine(5, 14, 11, 14)
@@ -385,13 +393,7 @@ class OnlinePlotter:
         tab_widget.light_background = None
         background_button.clicked.connect(cls.set_plot_background)
 
-        connections_button = QtWidgets.QPushButton("Connections")
-        connections_button.setToolTip("Generate and display the model's network connections")
-        connections_button.clicked.connect(cls.show_network_graph)
-        tab_widget.connections_button = connections_button
-        tab_widget.currentChanged.connect(cls._update_connections_button)
-        controls_layout.addWidget(connections_button)
-        connections_button.setEnabled(False)
+        controls_layout.addWidget(tab_widget.connections_button)
         
         controls_layout.addStretch()
 
@@ -401,7 +403,11 @@ class OnlinePlotter:
         container_layout.setSpacing(0)
         container_layout.addWidget(controls_widget)
         container_layout.addWidget(tab_widget.tab_selector)
-        container_layout.addWidget(tab_widget)
+        # Keep the selected plot (including a tile grid) intact behind the graph.
+        plot_layout = QtWidgets.QVBoxLayout(tab_widget.plots)
+        plot_layout.setContentsMargins(0, 0, 0, 0)
+        plot_layout.addWidget(tab_widget)
+        container_layout.addWidget(tab_widget.display)
         main_window.setCentralWidget(container)
 
         font_down_button.clicked.connect(lambda: cls.adjust_font_size(-1))
@@ -450,17 +456,6 @@ class OnlinePlotter:
         cls.main_window = main_window
         cls.tab_widget = tab_widget
         return main_window
-
-    @classmethod
-    def _update_connections_button(cls, *_):
-        widget = cls.tab_widget.currentWidget()
-        cls.tab_widget.connections_button.setEnabled(getattr(widget, 'network_model', None) is not None)
-
-    @classmethod
-    def show_network_graph(cls):
-        model = getattr(cls.tab_widget.currentWidget(), 'network_model', None)
-        if model is not None:
-            model._show_network_graph()
 
     @classmethod
     def cycle_tabs(cls, forward=True):
@@ -581,6 +576,8 @@ class OnlinePlotter:
     def _current_tab_widget(cls):
         if cls.tab_widget is None:
             return None
+        if cls.tab_widget.display.currentWidget() is not cls.tab_widget.plots:
+            return cls.tab_widget.display.currentWidget()
         return cls.tab_widget.current_tiles or cls.tab_widget.currentWidget()
 
     @classmethod
@@ -1924,11 +1921,39 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.tabBar().hide()
+        self.display = QtWidgets.QStackedWidget(parent)
+        self.plots = QtWidgets.QWidget()
+        self.display.addWidget(self.plots)
         self.tab_selector = QtWidgets.QWidget(parent)
         self._flow = _FlowLayout(self.tab_selector)
         self._buttons = []
         self._button_group = QtWidgets.QButtonGroup(self)
-        self.currentChanged.connect(self._sync_selection)
+        self.connections_button = plotter_button('connections', "Show network connections", checkable=True)
+        self.connections_button.setEnabled(False)
+        self.connections_button.clicked.connect(self.toggle_connections)
+        self.display.currentChanged.connect(self._sync_selection)
+        self.currentChanged.connect(self.select_plot)
+
+    def select_plot(self, *_):
+        self.display.setCurrentWidget(self.plots)
+        self.connections_button.setChecked(False)
+        self.connections_button.setEnabled(getattr(self.currentWidget(), 'network_model', None) is not None)
+        self._sync_selection()
+
+    def toggle_connections(self, checked):
+        if checked:
+            model = getattr(self.currentWidget(), 'network_model', None)
+            if model is not None:
+                model._show_network_graph()
+        else:
+            self.display.setCurrentWidget(self.plots)
+
+    def show_connections(self, page):
+        if self.display.indexOf(page) < 0:
+            self.display.addWidget(page)
+        self.display.setCurrentWidget(page)
+        self.connections_button.setChecked(True)
+        self.connections_button.setEnabled(self.count() > 0)
 
     @property
     def current_tiles(self):
@@ -1946,7 +1971,7 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
         button.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
         button.installEventFilter(self)
         # Resolve the index at click time, since earlier tabs can be removed.
-        button.clicked.connect(lambda: self.setCurrentIndex(self._buttons.index(button)))
+        button.clicked.connect(lambda: self._select_button(button))
         self._buttons.insert(index, button)
         self._flow.insertWidget(index, button)
         button.show()
@@ -1976,10 +2001,18 @@ class _WrappingTabWidget(QtWidgets.QTabWidget):
             self._flow.invalidate()
             self.tab_selector.updateGeometry()
 
+    def _select_button(self, button):
+        self.setCurrentIndex(self._buttons.index(button))
+        if self.connections_button.isChecked():
+            self.select_plot()
+
     def _sync_selection(self, *_):
         # Qt emits currentChanged before tabInserted/tabRemoved on some paths.
+        plotting = self.display.currentWidget() is self.plots
+        self._button_group.setExclusive(False)
         for index, button in enumerate(self._buttons):
-            button.setChecked(index == self.currentIndex())
+            button.setChecked(plotting and index == self.currentIndex())
+        self._button_group.setExclusive(True)
 
     def next_enabled(self, index, step):
         for offset in range(1, self.count() + 1):

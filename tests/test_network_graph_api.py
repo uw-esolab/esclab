@@ -83,14 +83,20 @@ def test_connections_button_builds_once_on_demand(network_window, monkeypatch, m
     assert tabs.count() == 1
     assert tabs.connections_button.isEnabled()
 
+    plot = tabs.currentWidget()
+    assert tabs.connections_button.size() == network_window.follow_button.size()
+    assert tabs.connections_button.iconSize() == network_window.follow_button.iconSize()
+    assert not tabs.connections_button.icon().isNull()
     tabs.connections_button.click()
-    page = tabs.currentWidget()
+    page = network_window._current_tab_widget()
     assert page is model._connections_tab
     assert page._message.text() == "Preparing graph..."
     assert page.currentWidget() is page._waiting
     assert not requested
     tabs.connections_button.click()
-    assert tabs.count() == 2
+    assert network_window._current_tab_widget() is (model._plot_tiles or plot)
+    assert tabs.count() == 1
+    tabs.connections_button.click()
     for _ in range(5):
         network_window.app.processEvents()
     assert len(requested) == 1
@@ -107,13 +113,34 @@ def test_connections_button_builds_once_on_demand(network_window, monkeypatch, m
     assert page.network_view is page._topology.view
     assert page.network_view.isVisible()
     assert not page._animation.isActive()
-    tabs.setCurrentIndex(0)
     tabs.connections_button.click()
-    assert tabs.currentWidget() is page
-    assert tabs.count() == 2
+    assert tabs.currentWidget() is plot
+    assert network_window._current_tab_widget() is (model._plot_tiles or plot)
+    assert not page.isVisible()
+    tabs.connections_button.click()
+    assert network_window._current_tab_widget() is page
+    assert tabs.count() == 1
     assert len(requested) == 1
     if model._plot_tiles is not None:
         model.dispose_plotter_tiles()
+
+
+def test_connections_returns_to_last_selected_plot(network_window):
+    model = _build_linear_model()
+    model.add_plotter(model.src.out)
+    model.add_plotter(model.pipe.outlet)
+    tabs = network_window.tab_widget
+    tabs.setCurrentIndex(1)
+    tabs.connections_button.click()
+    assert tabs.connections_button.isChecked()
+    assert tabs.count() == 2
+    tabs.connections_button.click()
+    assert model._plotters[1].win.isVisible()
+    assert tabs._buttons[1].isChecked()
+    tabs.connections_button.click()
+    tabs._buttons[0].click()
+    assert not tabs.connections_button.isChecked()
+    assert model._plotters[0].win.isVisible()
 
 
 @pytest.mark.parametrize("stage", ["preparation", "layout"])
