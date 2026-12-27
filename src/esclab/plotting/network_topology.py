@@ -24,6 +24,21 @@ def _evaluate(engine, source):
 
 
 def _layout(count, edges, width, height):
+    children = [
+        {"id": f"n{i}", "width": width, "height": height,
+         "layoutOptions": {"elk.portConstraints": "FIXED_SIDE"}, "ports": []}
+        for i in range(count)
+    ]
+    layout_edges = []
+    for i, (src, dst) in enumerate(edges):
+        # Give each connection its own port so ELK can space connections while
+        # keeping inputs on the left and outputs on the right, including loops.
+        for node, suffix, side in ((src, "out", "EAST"), (dst, "in", "WEST")):
+            children[node]["ports"].append({
+                "id": f"e{i}_{suffix}",
+                "layoutOptions": {"elk.port.side": side},
+            })
+        layout_edges.append({"id": f"e{i}", "sources": [f"e{i}_out"], "targets": [f"e{i}_in"]})
     graph = {
         "id": "root",
         "layoutOptions": {
@@ -35,9 +50,8 @@ def _layout(count, edges, width, height):
             "elk.spacing.edgeEdge": "8",
             "elk.layered.spacing.edgeEdgeBetweenLayers": "8",
         },
-        "children": [{"id": f"n{i}", "width": width, "height": height} for i in range(count)],
-        "edges": [{"id": f"e{i}", "sources": [f"n{a}"], "targets": [f"n{b}"]}
-                  for i, (a, b) in enumerate(edges)],
+        "children": children,
+        "edges": layout_edges,
     }
     # No browser globals: elkjs chooses its in-process worker. Its async
     # message queue needs setTimeout and Qt's promise microtask processing.

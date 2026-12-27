@@ -224,6 +224,8 @@ def test_nested_tear_levels_follow_existing_execution_order():
 
 
 def test_elk_geometry_and_cache():
+    from math import isclose
+
     from esclab.plotting import OnlinePlotter
     from esclab.plotting.network_topology import request_layout
 
@@ -235,7 +237,11 @@ def test_elk_geometry_and_cache():
     assert len(set(centers.values())) == 4
     assert set(routes) == set(edges)
     for (src, dst), points in routes.items():
-        assert all(x == u or y == v for (x, y), (u, v) in zip(points, points[1:]))
-        for node, (x, y) in [(src, points[0]), (dst, points[-1])]:
+        assert all(isclose(x, u, abs_tol=1e-9) or isclose(y, v, abs_tol=1e-9)
+                   for (x, y), (u, v) in zip(points, points[1:]))
+        for node, (x, y), offset in [(src, points[0], 70), (dst, points[-1], -70)]:
             cx, cy = centers[node]
-            assert abs(x - cx) == 70 or abs(y - cy) == 17.5
+            assert isclose(x - cx, offset, abs_tol=1e-9)
+            assert abs(y - cy) <= 17.5
+        assert points[1][0] > points[0][0]
+        assert points[-1][0] > points[-2][0]
