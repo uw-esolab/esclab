@@ -396,9 +396,14 @@ class _NetworkGraphTab(QtWidgets.QStackedWidget):
         waiting = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(waiting)
         self._message = QtWidgets.QLabel("Preparing graph...")
-        self._message.setAlignment(QtCore.Qt.AlignCenter)
+        font = self._message.font()
+        font.setPointSize(22)
+        self._message.setFont(font)
+        self._message.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        # Center the complete five-dot message and keep its left edge fixed.
+        self._message.setMinimumWidth(self._message.fontMetrics().horizontalAdvance("Preparing graph.....") + 4)
         self._message.setWordWrap(True)
-        layout.addWidget(self._message)
+        layout.addWidget(self._message, alignment=QtCore.Qt.AlignCenter)
         self.addWidget(waiting)
         self._waiting = waiting
         self._animation = QtCore.QTimer(self)
@@ -433,7 +438,7 @@ class _NetworkGraphTab(QtWidgets.QStackedWidget):
                 self.network_view = self._topology.view
                 self.setCurrentWidget(self._topology.widget)
                 return
-        self._dots = self._dots % 3 + 1
+        self._dots = self._dots % 5 + 1
         self._message.setText("Preparing graph" + "." * self._dots)
 
 
