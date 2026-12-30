@@ -1,7 +1,5 @@
-"""Run with python -X utf8 -m esclab.models.sample_plotter_tiles.
-
-Switch between Selected realization and Statistics in the lower-right tile.
-Click Connections in the toolbar to generate the network, then click a plot title to return.
+"""
+Example with multiple plotter tiles
 """
 
 from esclab.models.sample_array_io import create_model as create_array_model
